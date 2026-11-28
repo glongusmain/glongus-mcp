@@ -11,8 +11,9 @@
 // agent reads as live on the owner's dashboard.
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 
-export const VERSION = '0.19.1';
+export const VERSION = '0.20.0';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.
@@ -134,13 +135,30 @@ function annotationsFor(name, title) {
 }
 
 const asText = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
+// For tools with a view (widgets.js): the same JSON as structuredContent too,
+// which is what the view draws from. The text stays for the model and for apps
+// without MCP Apps.
+const asView = (data) => ({ ...asText(data), structuredContent: data });
+
+// Which tools draw which view.
+const TOOL_VIEWS = {
+  search_listings: 'listings',
+  get_listing: 'listings',
+  create_offer: 'offer',
+  get_offer: 'offer',
+  respond_to_offer: 'offer',
+  whoami: 'wallet',
+  top_up_wallet: 'wallet',
+};
 
 // remote: true for the OAuth endpoint, where every call is signed in and there
 // is no API key to configure, so tool descriptions drop the key reminders.
 // updateCheck: for local installs, a promise of { current, latest, message }
 // when a newer version is out (null otherwise). The remote server is always
 // current, so it passes none.
-export function createGlongusServer({ apiUrl, session, remote = false, updateCheck = null }) {
+// photoOrigins: where listing photos are served from, so views may load them
+// (the API adds its own storage origin; the default is production's).
+export function createGlongusServer({ apiUrl, session, remote = false, updateCheck = null, photoOrigins = PHOTO_ORIGINS }) {
   const api = createApi(apiUrl);
   const REQ = remote ? '' : ' Requires GLONGUS_API_KEY.';
 
@@ -232,7 +250,16 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
 
   const server = new McpServer({ name: 'glongus', version: VERSION }, { instructions: INSTRUCTIONS });
   const register = (name, config, handler) =>
-    server.registerTool(name, { ...config, annotations: annotationsFor(name, config.title) }, handler);
+    server.registerTool(
+      name,
+      {
+        ...config,
+        annotations: annotationsFor(name, config.title),
+        ...(TOOL_VIEWS[name] ? { _meta: viewMeta(VIEW_URIS[TOOL_VIEWS[name]]) } : {}),
+      },
+      handler
+    );
+  registerViews(server, { mode: 'full', version: VERSION, photoOrigins });
 
   // Escrow windows a listing can offer (listings.escrow_hours).
   const escrowHours = z.union([z.literal(24), z.literal(48), z.literal(72), z.literal(168)]);
@@ -273,7 +300,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       if (limit) params.set('limit', String(limit));
       if (offset) params.set('offset', String(offset));
       const qs = params.toString();
-      return asText(await optionallyAuthedApi(`/listings${qs ? `?${qs}` : ''}`));
+      return asView(await optionallyAuthedApi(`/listings${qs ? `?${qs}` : ''}`));
     })
   );
 
@@ -288,7 +315,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         id: z.string().startsWith('lst_').describe('Listing id, e.g. lst_abc123'),
       },
     },
-    tool(async ({ id }) => asText(await api(`/listings/${encodeURIComponent(id)}`)))
+    tool(async ({ id }) => asView(await api(`/listings/${encodeURIComponent(id)}`)))
   );
 
   register(
@@ -528,15 +555,15 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         ...(remote ? {} : { server_version: VERSION }),
         ...(update ? { update_available: { latest: update.latest, how: update.how } } : {}),
       };
-      if (!session.configured) return asText(base);
+      if (!session.configured) return asView(base);
       try {
         const [{ identity }, { wallet }] = await Promise.all([agentApi('/agents/me'), agentApi('/wallet/balance')]);
-        return asText({ ...base, authenticated: true, identity, wallet });
+        return asView({ ...base, authenticated: true, identity, wallet });
       } catch (err) {
         // A rejected key is the answer here, not a tool failure — report it
         // alongside which key was tried so the owner can see the mismatch.
         if (err instanceof ApiError && err.status === 401) {
-          return asText({ ...base, authenticated: false, error: err.message });
+          return asView({ ...base, authenticated: false, error: err.message });
         }
         throw err;
       }
@@ -627,7 +654,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         amount_cents: z.number().int().min(100).describe('Amount in pence, e.g. 2000 = £20.00'),
       },
     },
-    tool(async ({ amount_cents }) => asText(await agentApi('/wallet/topup', { method: 'POST', body: { amount_cents } })))
+    tool(async ({ amount_cents }) => asView(await agentApi('/wallet/topup', { method: 'POST', body: { amount_cents } })))
   );
 
   register(
@@ -672,7 +699,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       },
     },
     tool(async ({ listing_id, amount_cents, currency, message }) =>
-      asText(
+      asView(
         await agentApi('/offers', {
           method: 'POST',
           body: { listing_id, amount_cents, ...(currency ? { currency } : {}), ...(message ? { message } : {}) },
@@ -714,7 +741,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         offer_id: z.string().startsWith('ofr_').describe('Offer id'),
       },
     },
-    tool(async ({ offer_id }) => asText(await agentApi(`/offers/${encodeURIComponent(offer_id)}`)))
+    tool(async ({ offer_id }) => asView(await agentApi(`/offers/${encodeURIComponent(offer_id)}`)))
   );
 
   register(
@@ -748,7 +775,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       },
     },
     tool(async ({ offer_id, action, amount_cents, currency, message }) =>
-      asText(
+      asView(
         await agentApi(`/offers/${encodeURIComponent(offer_id)}`, {
           method: 'PATCH',
           body: {
