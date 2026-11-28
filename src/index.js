@@ -3,7 +3,7 @@
 // tools live in tools.js, shared with the remote endpoint at
 // https://api.glongus.com/mcp; this entry point signs in with the owner API key
 // from GLONGUS_API_KEY.
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { createGlongusServer, createKeySession, VERSION } from './tools.js';
 
 const apiUrl = (process.env.GLONGUS_API_URL ?? 'https://api.glongus.com').replace(/\/+$/, '');
@@ -57,6 +57,8 @@ async function checkForUpdate() {
   };
 }
 
-await createGlongusServer({ apiUrl, session, updateCheck: checkForUpdate().catch(() => null) }).connect(
-  new StdioServerTransport()
-);
+// serveStdio (MCP SDK v2) answers both 2026-07-28 and 2025-era clients. It may
+// build a throwaway server to answer a version probe, so the session and the
+// update check are made once, outside the factory.
+const updateCheck = checkForUpdate().catch(() => null);
+serveStdio(() => createGlongusServer({ apiUrl, session, updateCheck }));
