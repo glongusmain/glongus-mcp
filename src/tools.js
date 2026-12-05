@@ -13,7 +13,7 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 
-export const VERSION = '0.21.1';
+export const VERSION = '0.21.2';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.

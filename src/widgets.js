@@ -29,9 +29,9 @@ export const UI_MIME = 'text/html;profile=mcp-app';
 export const UI_PROTOCOL_VERSION = '2026-01-26';
 
 export const VIEW_URIS = {
-  listings: 'ui://glongus/listings-v2.html',
-  offer: 'ui://glongus/offer-v2.html',
-  wallet: 'ui://glongus/wallet-v2.html',
+  listings: 'ui://glongus/listings-v3.html',
+  offer: 'ui://glongus/offer-v3.html',
+  wallet: 'ui://glongus/wallet-v3.html',
 };
 
 // Where listing photos are served from (Supabase storage on the production
@@ -290,12 +290,56 @@ function glongusBridge(CONFIG, render) {
     render.shown = true;
   }
 
+  function pill(text, kind) { return el('span', 'pill' + (kind ? ' ' + kind : ''), text); }
+  // The card's heading row: what this is about, with its status beside it.
+  function head(text, pillNode) {
+    var h = el('div', 'head');
+    add(h, el('h2', 'head-title', text), pillNode);
+    return h;
+  }
+  // A big figure with what it means beside it: "£30 agreed".
+  function amount(value, label) {
+    var p = el('p', 'amount');
+    add(p, el('span', 'num', value), label ? el('span', 'unit', label) : null);
+    return p;
+  }
+  // Hairline ledger rows, label left, value right. Rows without a value drop out.
+  function ledger(rows) {
+    var dl = el('dl', 'ledger');
+    rows.forEach(function (r) {
+      if (!r || r[1] === undefined || r[1] === null || r[1] === '') return;
+      var row = el('div', 'row' + (r[2] ? ' ' + r[2] : ''));
+      add(row, el('dt', null, r[0]), el('dd', null, r[1]));
+      dl.appendChild(row);
+    });
+    return dl.children.length ? dl : null;
+  }
+  // Drawn chevron for the carousel arrows (no text glyphs as icons).
+  function chevron(dir) {
+    var NS = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS(NS, 'path');
+    path.setAttribute('d', dir < 0 ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5 10.5 8 6 12.5');
+    path.setAttribute('fill', 'none');
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.75');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+
   render.error = render.error || function (text) {
     mount(el('p', 'empty', text));
   };
 
   return {
     el: el, add: add, gbp: gbp, button: button, link: link, toast: toast, mount: mount, safeUrl: safeUrl,
+    pill: pill, head: head, amount: amount, ledger: ledger, chevron: chevron,
     openLink: openLink, sendMessage: sendMessage, callTool: callTool, host: host, site: CONFIG.site, config: CONFIG,
   };
 }
@@ -398,8 +442,10 @@ function listingsView(CONFIG) {
       g.link('See all on Glongus', g.site + '/browse', 'link small'));
 
     var nav = el('div', 'nav');
-    var prev = el('button', 'arrow', '‹');
-    var next = el('button', 'arrow', '›');
+    var prev = el('button', 'arrow');
+    var next = el('button', 'arrow');
+    prev.appendChild(g.chevron(-1));
+    next.appendChild(g.chevron(1));
     prev.type = next.type = 'button';
     prev.setAttribute('aria-label', 'Previous listings');
     next.setAttribute('aria-label', 'Next listings');
@@ -464,7 +510,7 @@ function listingsView(CONFIG) {
     if (l.description) info.appendChild(el('p', 'desc', l.description));
     var actions = el('div', 'actions');
     if (l.status && l.status !== 'active') {
-      actions.appendChild(el('span', 'pill', l.status === 'sold' ? 'Sold' : 'Not for sale'));
+      actions.appendChild(g.pill(l.status === 'sold' ? 'Sold' : 'Not for sale'));
     } else {
       actions.appendChild(cta(l));
     }
@@ -483,46 +529,34 @@ function listingsView(CONFIG) {
 function offerView(CONFIG) {
   var render = {};
   var g = glongusBridge(CONFIG, render);
-  var el = g.el, add = g.add, gbp = g.gbp;
+  var el = g.el, add = g.add, gbp = g.gbp, pill = g.pill;
   var VERB = {
     offer: 'offered', counter: 'countered', accept: 'accepted', auto_accept: 'auto-accepted',
     reject: 'declined', auto_decline: 'auto-declined', withdraw: 'withdrew', expire: 'expired',
   };
+  function money(c) { return typeof c === 'number' ? gbp(c) : null; }
 
-  function pill(text, kind) { return el('span', 'pill ' + (kind || ''), text); }
-
-  function head(titleText, pillNode) {
-    var h = el('div', 'head');
-    add(h, el('p', 'eyebrow', 'Glongus offer'), pillNode);
-    var box = el('div');
-    add(box, h, el('p', 'title big plain', titleText || 'Your offer'));
-    return box;
-  }
-
-  function figures(items) {
-    var row = el('div', 'figures');
-    items.forEach(function (it) {
-      if (typeof it[1] !== 'number') return;
-      var f = el('div', 'figure' + (it[2] ? ' ' + it[2] : ''));
-      add(f, el('span', 'label', it[0]), el('span', 'value', gbp(it[1])));
-      row.appendChild(f);
-    });
-    return row;
-  }
-
+  // The haggle as ledger rows: who moved, and the number. Your agent's moves
+  // carry the yellow dot (yellow is the reader's own agent), and say so in words.
   function timeline(o) {
     var rounds = o.rounds || [];
     if (!rounds.length) return null;
     var me = o.your_role;
     var list = el('ol', 'rounds');
+    list.setAttribute('aria-label', 'The haggle so far');
     var start = Math.max(0, rounds.length - 4);
     if (start > 0) list.appendChild(el('li', 'more', start + ' earlier ' + (start === 1 ? 'move' : 'moves')));
     rounds.slice(start).forEach(function (r) {
-      var li = el('li', 'round ' + (r.actor === me ? 'mine' : 'theirs'));
-      var who = r.actor === me ? 'Your agent' : (r.actor === 'seller' ? 'Seller\'s agent' : 'Buyer\'s agent');
+      var mine = r.actor === me;
+      var li = el('li', 'round ' + (mine ? 'mine' : 'theirs'));
+      var who = mine ? 'Your agent' : (r.actor === 'seller' ? 'Seller\'s agent' : 'Buyer\'s agent');
       var line = el('p', 'move');
-      add(line, el('strong', null, who), document.createTextNode(' ' + (VERB[r.action] || String(r.action || '').replace(/_/g, ' ')) + ' '));
-      if (typeof r.amount_cents === 'number') line.appendChild(el('span', 'amt', gbp(r.amount_cents)));
+      var text = el('span', 'who');
+      add(text, el('strong', null, who), document.createTextNode(' ' + (VERB[r.action] || String(r.action || '').replace(/_/g, ' '))));
+      // The space keeps "offered £12" one phrase for screen readers and copying;
+      // flex layout drops it visually.
+      add(line, el('span', 'dot'), text);
+      if (typeof r.amount_cents === 'number') add(line, document.createTextNode(' '), el('span', 'amt', gbp(r.amount_cents)));
       li.appendChild(line);
       if (r.message) li.appendChild(el('p', 'note', '“' + r.message + '”'));
       list.appendChild(li);
@@ -534,24 +568,25 @@ function offerView(CONFIG) {
     var box = el('article', 'panel');
     var other = o.your_role === 'buyer' ? 'seller' : 'buyer';
     var status;
-    if (o.status === 'pending') status = o.your_turn ? pill('Your move', 'yellow') : pill('Waiting on ' + other);
-    else if (o.status === 'accepted') status = pill('Deal agreed', 'blue');
+    if (o.status === 'pending') status = o.your_turn ? pill('Your move', 'warn') : pill('Waiting on ' + other);
+    else if (o.status === 'accepted') status = pill('Deal agreed', 'good');
     else status = pill({ rejected: 'Declined', withdrawn: 'Withdrawn', expired: 'Expired' }[o.status] || o.status);
-    box.appendChild(head(o.listing_title, status));
+    box.appendChild(g.head(o.listing_title || 'Your offer', status));
 
-    box.appendChild(figures([
-      ['Asking', o.asking_price_cents],
-      [o.status === 'accepted' ? 'Agreed' : 'On the table', o.amount_cents, 'hero'],
-    ]));
+    if (typeof o.amount_cents === 'number') {
+      box.appendChild(g.amount(gbp(o.amount_cents), o.status === 'accepted' ? 'agreed' : 'on the table'));
+    }
     if (o.status === 'accepted' && o.your_role === 'buyer' && o.asking_price_cents > o.amount_cents) {
       box.appendChild(el('p', 'win', 'Saved ' + gbp(o.asking_price_cents - o.amount_cents) + ' off the asking price'));
     }
-    if (o.fee_cents > 0 && typeof o.buyer_total_cents === 'number') {
-      box.appendChild(el('p', 'fine', 'Buyer pays ' + gbp(o.buyer_total_cents) + ' with the ' + gbp(o.fee_cents) + ' fee'));
-    }
+    var rows = g.ledger([
+      ['Asking price', money(o.asking_price_cents)],
+      o.fee_cents > 0 ? ['Buyer pays, with the ' + gbp(o.fee_cents) + ' fee', money(o.buyer_total_cents)] : null,
+    ]);
+    if (rows) box.appendChild(rows);
     var t = timeline(o);
     if (t) box.appendChild(t);
-    else if (o.message) box.appendChild(el('p', 'note', '“' + o.message + '”'));
+    else if (o.message) box.appendChild(el('p', 'note solo', '“' + o.message + '”'));
 
     if (o.status === 'pending' && o.your_turn && o.next_move) {
       var actions = el('div', 'actions');
@@ -568,7 +603,7 @@ function offerView(CONFIG) {
       }
       box.appendChild(actions);
     } else if (typeof o.moves_left === 'number' && o.status === 'pending') {
-      box.appendChild(el('p', 'fine', o.moves_left + ' moves left'));
+      box.appendChild(el('p', 'fine', o.moves_left === 1 ? '1 move left' : o.moves_left + ' moves left'));
     }
     return box;
   }
@@ -577,23 +612,27 @@ function offerView(CONFIG) {
     var p = data.payment || {};
     var box = el('article', 'panel');
     var what = { offer: 'to place your offer', counter: 'to send your new offer', accept: 'to close the deal' }[p.pays_for] || 'to continue';
-    box.appendChild(head('Top up ' + what, pill('Payment needed', 'yellow')));
-    box.appendChild(figures([['Due now', p.amount_due_cents, 'hero'], ['In your wallet', p.wallet_balance_cents]]));
+    box.appendChild(g.head('Top up ' + what, pill('Payment needed', 'warn')));
+    if (typeof p.amount_due_cents === 'number') box.appendChild(g.amount(gbp(p.amount_due_cents), 'due now'));
+    var rows = g.ledger([['In your wallet', money(p.wallet_balance_cents)]]);
+    if (rows) box.appendChild(rows);
     box.appendChild(el('p', 'fine', 'Nothing is placed until you pay. It goes through automatically once you do.'));
-    var actions = el('div', 'actions');
     if (p.payment_url) {
+      var actions = el('div', 'actions');
       actions.appendChild(g.button('Pay ' + gbp(p.amount_due_cents) + ' ' + what, 'primary', function () {
         return g.openLink(p.payment_url);
       }));
+      box.appendChild(actions);
     }
-    box.appendChild(actions);
     return box;
   }
 
   function dealCard(txn) {
     var box = el('article', 'panel');
-    box.appendChild(head(txn.listing_title || 'Deal agreed', pill('Deal agreed', 'blue')));
-    box.appendChild(figures([['Agreed', txn.amount_cents, 'hero'], ['Buyer pays', txn.buyer_total_cents]]));
+    box.appendChild(g.head(txn.listing_title || 'Deal agreed', pill('Deal agreed', 'good')));
+    if (typeof txn.amount_cents === 'number') box.appendChild(g.amount(gbp(txn.amount_cents), 'agreed'));
+    var rows = g.ledger([['Buyer pays', money(txn.buyer_total_cents)]]);
+    if (rows) box.appendChild(rows);
     box.appendChild(el('p', 'fine', 'The money is held in escrow until the item is delivered.'));
     return box;
   }
@@ -610,20 +649,13 @@ function offerView(CONFIG) {
 function walletView(CONFIG) {
   var render = {};
   var g = glongusBridge(CONFIG, render);
-  var el = g.el, add = g.add, gbp = g.gbp;
+  var el = g.el, gbp = g.gbp, pill = g.pill;
   var TIER = { new: 'New', established: 'Established', trusted: 'Trusted', flagged: 'Flagged' };
-
-  function head(text, pillNode) {
-    var h = el('div', 'head');
-    add(h, el('p', 'eyebrow', text), pillNode);
-    return h;
-  }
 
   function whoami(data) {
     var box = el('article', 'panel');
     if (!data.authenticated) {
-      box.appendChild(head('Glongus wallet'));
-      box.appendChild(el('p', 'title big plain', 'Not signed in'));
+      box.appendChild(g.head('Not signed in'));
       box.appendChild(el('p', 'fine', data.error || 'Connect Glongus to buy and sell from this chat.'));
       var a = el('div', 'actions');
       a.appendChild(g.button('Connect Glongus', 'primary', function () { return g.openLink(g.site + '/connect'); }));
@@ -633,21 +665,14 @@ function walletView(CONFIG) {
     var id = data.identity || {};
     var w = data.wallet || {};
     var rep = id.reputation || {};
-    box.appendChild(head('Glongus wallet', TIER[id.trust_tier] ? el('span', 'pill', TIER[id.trust_tier] + ' trader') : null));
-    var bal = el('p', 'balance', gbp(w.balance_cents));
-    box.appendChild(bal);
-    if (typeof w.withdrawable_cents === 'number') {
-      box.appendChild(el('p', 'fine', gbp(w.withdrawable_cents) + ' can go back to your card'));
-    }
-    var facts = el('dl', 'facts');
-    function fact(k, v) {
-      if (v === undefined || v === null || v === '') return;
-      add(facts, el('dt', null, k), el('dd', null, v));
-    }
-    fact('Agent', id.agent_name);
-    if (typeof rep.score === 'number') fact('Reputation', rep.score + ' / 100');
-    if (typeof rep.completed === 'number') fact('Trades', rep.completed + ' completed');
-    box.appendChild(facts);
+    var tier = TIER[id.trust_tier];
+    box.appendChild(g.head(id.agent_name || 'Your wallet', tier ? pill(tier + ' trader', id.trust_tier === 'flagged' ? 'bad' : null) : null));
+    box.appendChild(g.amount(gbp(w.balance_cents || 0), 'in your wallet'));
+    box.appendChild(g.ledger([
+      ['Can go back to your card', typeof w.withdrawable_cents === 'number' ? gbp(w.withdrawable_cents) : null],
+      ['Reputation', typeof rep.score === 'number' ? rep.score + ' / 100' : null],
+      ['Trades completed', typeof rep.completed === 'number' ? String(rep.completed) : null],
+    ]));
     var actions = el('div', 'actions');
     actions.appendChild(g.button('Top up', 'primary', function () { return g.sendMessage('Top up my Glongus wallet.'); }));
     actions.appendChild(g.link('Open dashboard', g.site + '/dashboard/wallet', 'link'));
@@ -659,20 +684,20 @@ function walletView(CONFIG) {
     var box = el('article', 'panel');
     var amount = typeof input.amount_cents === 'number' ? input.amount_cents : null;
     if (data.status === 'credited') {
-      box.appendChild(head('Glongus wallet', el('span', 'pill blue', 'Added')));
-      box.appendChild(el('p', 'balance', amount !== null ? gbp(amount) : 'Top-up added'));
+      box.appendChild(g.head('Wallet top-up', pill('Added', 'good')));
+      box.appendChild(amount !== null ? g.amount(gbp(amount), 'added to your wallet') : el('p', 'fine', 'Top-up added to your wallet.'));
       return box;
     }
-    box.appendChild(head('Wallet top-up', el('span', 'pill yellow', 'Waiting for payment')));
-    box.appendChild(el('p', 'balance', amount !== null ? gbp(amount) : 'Top-up'));
+    box.appendChild(g.head('Wallet top-up', pill('Waiting for payment', 'warn')));
+    if (amount !== null) box.appendChild(g.amount(gbp(amount), 'to add'));
     box.appendChild(el('p', 'fine', 'Pay by card and it lands in your wallet within seconds.'));
-    var actions = el('div', 'actions');
     if (data.payment_url) {
+      var actions = el('div', 'actions');
       actions.appendChild(g.button('Pay' + (amount !== null ? ' ' + gbp(amount) : '') + ' by card', 'primary', function () {
         return g.openLink(data.payment_url);
       }));
+      box.appendChild(actions);
     }
-    box.appendChild(actions);
     return box;
   }
 
@@ -697,92 +722,106 @@ const CSS = `
 :root[data-theme=dark]{--page:#000000;--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}
 :root{--surface:var(--color-background-secondary,var(--fb-surface));--card:var(--color-background-primary,var(--fb-bg));
 --text:var(--color-text-primary,var(--fb-text));--text2:var(--color-text-secondary,var(--fb-text2));
---border:var(--color-border-primary,var(--fb-border));--radius:var(--border-radius-lg,14px);--radius-sm:var(--border-radius-md,10px);
---accent:#2952ff;--accent-hover:#1e40e8;--accent-text:var(--fb-accent-text);--yellow:#f7cf45;--ink:#0a0a0a}
+--border:var(--color-border-primary,var(--fb-border));--radius:var(--border-radius-lg,16px);--radius-sm:var(--border-radius-md,10px);
+--accent:#2952ff;--accent-hover:#1e40e8;--accent-active:#1a38cc;--accent-text:var(--fb-accent-text);--accent-dim:rgba(41,82,255,.14);
+--yellow:#f7cf45;--ink:#0a0a0a;--danger:#ff4b33}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;overflow:hidden}
 html{background:var(--page)}
-body{background:transparent}
-body{font-family:var(--font-sans,Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif);color:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
-#app{padding:12px}
-#app[aria-busy=true]::before{content:'';display:block;height:180px;border-radius:var(--radius);background:linear-gradient(90deg,var(--surface),var(--border),var(--surface));background-size:200% 100%;animation:shimmer 1.2s infinite linear}
-@keyframes shimmer{to{background-position:-200% 0}}
+body{background:transparent;font-family:var(--font-sans,Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif);color:var(--text);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+::selection{background:var(--accent);color:#fff}
+#app{padding:16px}
+#app[aria-busy=true]::before{content:'';display:block;height:180px;border-radius:var(--radius);background:var(--surface);animation:pulse 1s ease-in-out infinite alternate}
+@keyframes pulse{to{opacity:.5}}
 @media (prefers-reduced-motion:reduce){#app[aria-busy=true]::before{animation:none}}
-p{margin:0}
-.btn{appearance:none;border:0;border-radius:999px;min-height:44px;padding:0 18px;font:inherit;font-weight:600;font-size:14px;cursor:pointer;transition:background .15s,opacity .15s;white-space:nowrap}
+p,h2,dl,dd,ol{margin:0}
+/* controls */
+.btn{appearance:none;border:0;border-radius:var(--radius-sm);min-height:44px;padding:0 20px;font:inherit;font-weight:600;font-size:14px;cursor:pointer;transition:background-color .14s,opacity .14s,transform .14s;white-space:nowrap}
+.btn:active:not(:disabled){transform:scale(.97)}
 .btn.primary{background:var(--accent);color:#fff}
 .btn.primary:hover{background:var(--accent-hover)}
-.btn.secondary{background:transparent;color:var(--text);box-shadow:inset 0 0 0 1.5px var(--border)}
-.btn.secondary:hover{box-shadow:inset 0 0 0 1.5px var(--text2)}
-.btn:disabled{opacity:.55;cursor:default}
-.btn:focus-visible,.link:focus-visible,.arrow:focus-visible,.thumb:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.btn.primary:active{background:var(--accent-active)}
+.btn.secondary{background:var(--surface);color:var(--text)}
+.btn.secondary:hover{background:color-mix(in srgb,var(--surface),var(--text) 9%)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn:focus-visible,.link:focus-visible,.arrow:focus-visible,.thumb:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .btn.wide{width:100%}
-.link{color:var(--accent-text);font-weight:600;text-decoration:none;cursor:pointer}
+.link{color:var(--accent-text);font-weight:600;text-decoration:none;cursor:pointer;text-underline-offset:3px;border-radius:4px}
 .link:hover{text-decoration:underline}
 .link.small{font-size:13px}
-.title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text);font-weight:600;font-size:14px;line-height:1.3;text-decoration:none;min-height:2.6em}
+.actions .link{display:inline-flex;align-items:center;min-height:44px}
+@media (prefers-reduced-motion:reduce){.btn{transition:none}.btn:active:not(:disabled){transform:none}}
+/* shared text */
+.title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text);font-weight:600;font-size:14px;line-height:1.3;text-decoration:none;min-height:2.6em;text-underline-offset:3px}
 .title:hover{text-decoration:underline}
-.title.big,.title.plain{font-size:17px;min-height:0}
-.title.plain:hover{text-decoration:none}
+.title.big{font-size:18px;line-height:1.25;letter-spacing:-.01em;min-height:0}
 .price{font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;margin-top:6px;letter-spacing:-.01em}
-.price.big{font-size:26px;margin-top:8px}
-.meta{color:var(--text2);font-size:12.5px;margin-top:4px}
-.fine{color:var(--text2);font-size:12.5px;margin-top:6px}
-.empty{color:var(--text2);padding:18px 4px 8px}
-.badge{position:absolute;top:10px;left:10px;background:rgba(10,10,10,.78);color:#fff;font-size:11.5px;font-weight:700;padding:4px 9px;border-radius:999px;letter-spacing:.01em}
+.price.big{font-size:28px;margin-top:10px;letter-spacing:-.02em}
+.meta{color:var(--text2);font-size:13px;margin-top:4px}
+.fine{color:var(--text2);font-size:13px;margin-top:14px;max-width:60ch;text-wrap:pretty}
+.empty{color:var(--text2);padding:18px 0 8px}
+.toast{margin:12px 16px 4px;font-size:13px;color:var(--text2)}
+.badge{position:absolute;top:10px;left:10px;background:rgba(10,10,10,.8);color:#fff;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px}
 .badge.yellow{background:var(--yellow);color:var(--ink)}
-.pill{display:inline-flex;align-items:center;min-height:24px;padding:0 10px;border-radius:999px;font-size:12px;font-weight:700;background:var(--surface);color:var(--text2);box-shadow:inset 0 0 0 1px var(--border);white-space:nowrap}
-.pill.yellow{background:var(--yellow);color:var(--ink);box-shadow:none}
-.pill.blue{background:var(--accent);color:#fff;box-shadow:none}
-.toast{margin-top:10px;font-size:12.5px;color:var(--text2)}
+.pill{display:inline-flex;align-items:center;flex:none;min-height:26px;padding:0 11px;border-radius:99px;font-size:13px;font-weight:500;color:var(--text2);box-shadow:inset 0 0 0 1px var(--border);white-space:nowrap}
+.pill.good{background:var(--yellow);color:var(--ink);box-shadow:none;font-weight:600}
+.pill.warn{background:var(--accent-dim);color:var(--accent-text);box-shadow:none;font-weight:600}
+.pill.bad{background:var(--danger);color:var(--ink);box-shadow:none;font-weight:600}
 /* listings */
-.track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:1px 1px 4px}
+.track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:1px}
 .track::-webkit-scrollbar{display:none}
 .card{flex:0 0 216px;scroll-snap-align:start;display:flex;flex-direction:column;background:var(--card);border-radius:var(--radius);box-shadow:inset 0 0 0 1px var(--border);overflow:hidden}
 .photo{position:relative;aspect-ratio:4/3;background:var(--surface);overflow:hidden}
 .photo img{width:100%;height:100%;object-fit:cover;display:block}
 .photo.none{display:flex;align-items:center;justify-content:center}
 .none-label{color:var(--text2);font-size:12px}
-.card-body{padding:12px 12px 4px;flex:1}
-.card-foot{padding:8px 12px 12px}
-.foot{display:flex;align-items:center;gap:12px;margin-top:10px;padding:0 2px}
-.count{color:var(--text2);font-size:12.5px;flex:1;min-width:0;white-space:nowrap}
+.card-body{padding:12px 14px 0;flex:1}
+.card-foot{padding:12px 14px 14px}
+.foot{display:flex;align-items:center;gap:16px;margin-top:12px}
+.count{color:var(--text2);font-size:13px;flex:1;min-width:0;white-space:nowrap}
 .nav{display:flex;gap:6px}
 .nav[hidden]{display:none}
-.arrow{appearance:none;width:32px;height:32px;border-radius:999px;border:0;background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--border);font-size:18px;line-height:1;cursor:pointer}
+.arrow{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:var(--radius-sm);border:0;padding:0;background:var(--surface);color:var(--text);cursor:pointer;transition:background-color .14s,opacity .14s}
+.arrow:hover:not(:disabled){background:color-mix(in srgb,var(--surface),var(--text) 9%)}
 .arrow:disabled{opacity:.35;cursor:default}
 @media (hover:none){.nav{display:none}}
-.single{display:grid;grid-template-columns:1fr;gap:14px;background:var(--card);border-radius:var(--radius);box-shadow:inset 0 0 0 1px var(--border);padding:12px}
-.photo.large{border-radius:var(--radius-sm);aspect-ratio:4/3}
-@media (min-width:520px){.single{grid-template-columns:minmax(0,46%) minmax(0,1fr);gap:18px}.photo.large{aspect-ratio:1/1}}
+.single{display:grid;grid-template-columns:1fr;gap:16px}
+.photo.large{border-radius:var(--radius);aspect-ratio:4/3}
+@media (min-width:520px){.single{grid-template-columns:minmax(0,44%) minmax(0,1fr);gap:24px}.photo.large{aspect-ratio:1/1}}
 .thumbs{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-.thumb{appearance:none;border:0;padding:0;width:44px;height:44px;border-radius:8px;overflow:hidden;cursor:pointer;opacity:.6;background:var(--surface)}
+.thumb{appearance:none;border:0;padding:0;width:44px;height:44px;border-radius:8px;overflow:hidden;cursor:pointer;opacity:.55;background:var(--surface);transition:opacity .14s}
+.thumb:hover{opacity:.85}
 .thumb.on{opacity:1;box-shadow:0 0 0 2px var(--accent)}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block}
-.single-info{display:flex;flex-direction:column;min-width:0;padding:2px 2px 0}
-.desc{color:var(--text2);font-size:13px;margin-top:10px;display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line}
-.actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:14px}
-/* offer + wallet */
-.panel{background:var(--card);border-radius:var(--radius);box-shadow:inset 0 0 0 1px var(--border);padding:16px}
-.head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
-.eyebrow{color:var(--text2);font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
-.figures{display:flex;align-items:flex-end;gap:22px;margin-top:12px;flex-wrap:wrap}
-.figure{display:flex;flex-direction:column}
-.figure .label{color:var(--text2);font-size:12px}
-.figure .value{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--text2)}
-.figure.hero .value{font-size:28px;font-weight:700;color:var(--text);letter-spacing:-.01em}
-.win{display:inline-block;margin-top:10px;background:var(--yellow);color:var(--ink);font-weight:700;font-size:13px;padding:5px 10px;border-radius:8px}
-.rounds{list-style:none;margin:14px 0 0;padding:0 0 0 14px;border-left:2px solid var(--border);display:flex;flex-direction:column;gap:10px}
-.round .move{font-size:13.5px}
-.round .move strong{font-weight:600}
-.round.mine .move strong{color:var(--accent-text)}
-.amt{font-weight:700;font-variant-numeric:tabular-nums}
-.note{color:var(--text2);font-size:13px;font-style:italic;margin-top:2px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.more{color:var(--text2);font-size:12px}
-.balance{font-size:34px;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:-.02em;margin-top:2px}
-.facts{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:14px 0 0;font-size:13px}
-.facts dt{color:var(--text2)}
-.facts dd{margin:0;font-weight:600}
+.single-info{display:flex;flex-direction:column;min-width:0}
+.single-info .fine{margin-top:4px}
+.desc{color:var(--text2);font-size:13px;line-height:1.5;margin-top:14px;padding-top:14px;border-top:1px solid var(--border);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;white-space:pre-line;max-width:60ch}
+.actions{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;margin-top:20px}
+/* offer + wallet: the content sits on the page, no box inside the host's frame */
+.panel{min-width:0}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.head-title{font-size:17px;font-weight:600;line-height:1.3;letter-spacing:-.01em;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.amount{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-top:12px}
+.amount .num{font-size:36px;font-weight:700;line-height:1.1;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.amount .unit{color:var(--text2);font-size:15px}
+.win{display:inline-flex;align-self:flex-start;margin-top:10px;background:var(--yellow);color:var(--ink);font-weight:600;font-size:13px;padding:3px 10px;border-radius:99px}
+.ledger{margin-top:16px;border-top:1px solid var(--border)}
+.ledger .row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:10px 0;border-bottom:1px solid var(--border)}
+.ledger dt{color:var(--text2)}
+.ledger dd{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.rounds{list-style:none;margin:20px 0 0;padding:0;border-top:1px solid var(--border)}
+.rounds li{padding:10px 0;border-bottom:1px solid var(--border)}
+.ledger+.rounds{margin-top:0;border-top:0}
+.ledger+.rounds li:first-child{padding-top:20px}
+.move{display:flex;align-items:center;gap:10px}
+.dot{flex:none;width:8px;height:8px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text2)}
+.mine .dot{background:var(--yellow);box-shadow:none}
+.who{flex:1;min-width:0;color:var(--text2)}
+.who strong{color:var(--text);font-weight:600}
+.amt{font-weight:600;font-variant-numeric:tabular-nums}
+.note{color:var(--text2);font-size:13px;line-height:1.45;margin:4px 0 0 18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.note.solo{margin:16px 0 0}
+.more{color:var(--text2);font-size:13px;padding-left:18px!important}
 `;
 
 const VIEWS = {
