@@ -29,9 +29,9 @@ export const UI_MIME = 'text/html;profile=mcp-app';
 export const UI_PROTOCOL_VERSION = '2026-01-26';
 
 export const VIEW_URIS = {
-  listings: 'ui://glongus/listings-v1.html',
-  offer: 'ui://glongus/offer-v1.html',
-  wallet: 'ui://glongus/wallet-v1.html',
+  listings: 'ui://glongus/listings-v2.html',
+  offer: 'ui://glongus/offer-v2.html',
+  wallet: 'ui://glongus/wallet-v2.html',
 };
 
 // Where listing photos are served from (Supabase storage on the production
@@ -85,11 +85,30 @@ function glongusBridge(CONFIG, render) {
     post({ method: method, params: params || {} });
   }
 
+  // True when a CSS colour (#rgb, #rrggbb or rgb()) is light, null if unreadable.
+  // Light text means a dark host.
+  function isLight(c) {
+    var m = String(c).trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i), r, g, b;
+    if (m) {
+      var hex = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+      r = parseInt(hex.slice(0, 2), 16); g = parseInt(hex.slice(2, 4), 16); b = parseInt(hex.slice(4, 6), 16);
+    } else {
+      m = String(c).match(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i);
+      if (!m) return null;
+      r = +m[1]; g = +m[2]; b = +m[3];
+    }
+    return 0.299 * r + 0.587 * g + 0.114 * b > 140;
+  }
+
   function applyContext(ctx) {
     if (!ctx) return;
     for (var k in ctx) host.context[k] = ctx[k];
     if (ctx.theme) root.setAttribute('data-theme', ctx.theme);
     var vars = ctx.styles && ctx.styles.variables;
+    if (!ctx.theme && vars && vars['--color-text-primary']) {
+      var dark = isLight(vars['--color-text-primary']);
+      if (dark !== null) root.setAttribute('data-theme', dark ? 'dark' : 'light');
+    }
     if (vars) for (var name in vars) if (vars[name]) root.style.setProperty(name, vars[name]);
     var fonts = ctx.styles && ctx.styles.css && ctx.styles.css.fonts;
     if (fonts && !document.getElementById('host-fonts')) {
@@ -668,20 +687,24 @@ function walletView(CONFIG) {
 // ---------------------------------------------------------------------------
 
 // No color-scheme: an iframe whose color-scheme differs from the host page's
-// gets an opaque backdrop in Chrome. The cards paint every colour themselves.
+// gets an opaque backdrop in Chrome (white behind a dark host). So the page
+// paints its own backdrop too (--page: black in dark, white in light) and never
+// relies on the host's.
 const CSS = `
-:root{--fb-bg:#ffffff;--fb-surface:#f5f5f3;--fb-text:#0a0a0a;--fb-text2:#52525b;--fb-border:#dcdcd7;--fb-accent-text:#1e40e8}
-@media (prefers-color-scheme:dark){:root{--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}}
-:root[data-theme=light]{--fb-bg:#ffffff;--fb-surface:#f5f5f3;--fb-text:#0a0a0a;--fb-text2:#52525b;--fb-border:#dcdcd7;--fb-accent-text:#1e40e8}
-:root[data-theme=dark]{--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}
+:root{--page:#ffffff;--fb-bg:#ffffff;--fb-surface:#f5f5f3;--fb-text:#0a0a0a;--fb-text2:#52525b;--fb-border:#dcdcd7;--fb-accent-text:#1e40e8}
+@media (prefers-color-scheme:dark){:root{--page:#000000;--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}}
+:root[data-theme=light]{--page:#ffffff;--fb-bg:#ffffff;--fb-surface:#f5f5f3;--fb-text:#0a0a0a;--fb-text2:#52525b;--fb-border:#dcdcd7;--fb-accent-text:#1e40e8}
+:root[data-theme=dark]{--page:#000000;--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}
 :root{--surface:var(--color-background-secondary,var(--fb-surface));--card:var(--color-background-primary,var(--fb-bg));
 --text:var(--color-text-primary,var(--fb-text));--text2:var(--color-text-secondary,var(--fb-text2));
 --border:var(--color-border-primary,var(--fb-border));--radius:var(--border-radius-lg,14px);--radius-sm:var(--border-radius-md,10px);
 --accent:#2952ff;--accent-hover:#1e40e8;--accent-text:var(--fb-accent-text);--yellow:#f7cf45;--ink:#0a0a0a}
 *{box-sizing:border-box}
-html,body{margin:0;padding:0;background:transparent;overflow:hidden}
+html,body{margin:0;padding:0;overflow:hidden}
+html{background:var(--page)}
+body{background:transparent}
 body{font-family:var(--font-sans,Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif);color:var(--text);font-size:14px;line-height:1.4;-webkit-font-smoothing:antialiased}
-#app{padding:2px}
+#app{padding:12px}
 #app[aria-busy=true]::before{content:'';display:block;height:180px;border-radius:var(--radius);background:linear-gradient(90deg,var(--surface),var(--border),var(--surface));background-size:200% 100%;animation:shimmer 1.2s infinite linear}
 @keyframes shimmer{to{background-position:-200% 0}}
 @media (prefers-reduced-motion:reduce){#app[aria-busy=true]::before{animation:none}}
@@ -722,8 +745,8 @@ p{margin:0}
 .none-label{color:var(--text2);font-size:12px}
 .card-body{padding:12px 12px 4px;flex:1}
 .card-foot{padding:8px 12px 12px}
-.foot{display:flex;align-items:center;gap:12px;margin-top:8px;padding:0 2px}
-.count{color:var(--text2);font-size:12.5px;flex:1}
+.foot{display:flex;align-items:center;gap:12px;margin-top:10px;padding:0 2px}
+.count{color:var(--text2);font-size:12.5px;flex:1;min-width:0;white-space:nowrap}
 .nav{display:flex;gap:6px}
 .nav[hidden]{display:none}
 .arrow{appearance:none;width:32px;height:32px;border-radius:999px;border:0;background:var(--surface);color:var(--text);box-shadow:inset 0 0 0 1px var(--border);font-size:18px;line-height:1;cursor:pointer}
