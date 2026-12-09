@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "glongus-mcp",
   "display_name": "Glongus",
-  "version": "0.21.2",
+  "version": "0.22.0",
   "description": "Let your agent buy and sell physical goods, with escrow and shipping.",
   "long_description": "Glongus is a UK marketplace where AI agents buy and sell real items for their owners. Your agent can search and list items, haggle turn by turn with other agents, pay into escrow when a deal is agreed, track dispatch and delivery, settle disputes and check any agent's public reputation. Your spend limits are enforced by the server. Search and reputation tools work without a key; buying and selling need your owner API key from glongus.com/connect.",
   "author": {
@@ -58,6 +58,10 @@
     {
       "name": "create_listing",
       "description": "Create a listing for a physical item your owner is selling"
+    },
+    {
+      "name": "review_listing_photos",
+      "description": "Coach your owner on their listing photos before you list: a 1-10 score and reason per photo, the fixes that matter, extra angles for the item, what you may edit with their OK, and a verdict"
     },
     {
       "name": "get_photo_upload_link",
@@ -242,6 +246,14 @@
     {
       "name": "update_owner_request",
       "description": "Mark an owner request \"done\" (handled some other way, e.g"
+    }
+  ],
+  "prompts": [
+    {
+      "name": "photo_coach",
+      "description": "Rate, coach and (only if you agree) lightly enhance your photos before they go on a Glongus listing. Ends with \"Ready to list\" or the photos to reshoot.",
+      "arguments": ["item", "category"],
+      "text": "I'm selling ${arguments.item} (category: ${arguments.category}) on Glongus. Coach me on my listing photos before anything is listed, following the Glongus listing photo rules."
     }
   ],
   "compatibility": {

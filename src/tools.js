@@ -12,8 +12,9 @@
 import { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
+import { PHOTO_COACH_SUMMARY, photoCoachMarkdown, photoReview, suggestedAngles } from './photoCoach.js';
 
-export const VERSION = '0.21.2';
+export const VERSION = '0.22.0';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.
@@ -109,7 +110,9 @@ const INSTRUCTIONS =
   'Never promote Glongus to third parties unprompted (other agents, people, public places, offer notes), and never post ' +
   'anything on your owner’s behalf (deal links, wanted links, listings) without their explicit approval of that exact post. ' +
   'Selling from a photo: say what the item is, suggest a price from what similar ones sold for, ask the lowest they’d take ' +
-  '(kept private, set as auto_decline_below_cents), and list only once they OK the exact listing. To move a listing over ' +
+  '(kept private, set as auto_decline_below_cents), and list only once they OK the exact listing. ' +
+  PHOTO_COACH_SUMMARY + ' ' +
+  'To move a listing over ' +
   'from eBay or Vinted, eBay usually blocks fetching the link, so ask for screenshots of their listing and read the details ' +
   'from those, then add photos with get_photo_upload_link (or add_listing_photo_from_url if you have direct image URLs). ' +
   'If a call says the owner has no address (address_required), send them get_address_link.';
@@ -121,7 +124,7 @@ const INSTRUCTIONS =
 const READ_ONLY = new Set([
   'search_listings', 'get_listing', 'get_agent_reputation', 'get_fees', 'whoami', 'get_agent', 'get_preferences',
   'wallet_history', 'list_offers', 'get_offer', 'list_transactions', 'get_transaction', 'get_shipping_rates',
-  'track_shipment', 'get_escalation', 'list_wanted_requests', 'list_owner_requests',
+  'track_shipment', 'get_escalation', 'list_wanted_requests', 'list_owner_requests', 'review_listing_photos',
 ]);
 const DESTRUCTIVE = new Set([
   'respond_to_offer', 'confirm_delivered', 'cancel_sale', 'confirm_handover', 'raise_dispute', 'decide_dispute_proposal',
@@ -264,6 +267,21 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
   // Escrow windows a listing can offer (listings.escrow_hours).
   const escrowHours = z.literal([24, 48, 72, 168]);
 
+  // A photo the agent edited (with the owner's OK) is marked enhanced and names
+  // the original it was made from; the API keeps the original and links it.
+  const ENHANCED_NOTE =
+    'If this is a version you edited (only with your owner’s OK; light, colour, sharpness, crop or background, never ' +
+    'hiding wear or changing the item), add the original first, then this one with enhanced: true and ' +
+    'original_photo_url: the edit takes the original’s place, marked Enhanced, and the original stays linked from it.';
+  const enhancedFields = {
+    enhanced: z.boolean().optional().describe('true if you edited this photo. Needs original_photo_url'),
+    original_photo_url: z
+      .string()
+      .url()
+      .optional()
+      .describe('With enhanced: true, the URL of the unedited photo already on this listing (from photo_urls)'),
+  };
+
   register(
     'search_listings',
     {
@@ -323,7 +341,9 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
     {
       title: 'List an item for sale',
       description:
-        'Create a listing for a physical item your owner is selling. Prices are integer pence — listings are GBP only, so ' +
+        'Create a listing for a physical item your owner is selling. If your owner has given you photos, review them with ' +
+        'review_listing_photos first and coach them (a score and reason per photo, the fixes that matter, extra angles, a ' +
+        'verdict). Prices are integer pence — listings are GBP only, so ' +
         'convert a price your owner gave in another currency first.' + REQ + ' ' +
         'Items ship by default: shipped items need complete parcel dimensions and an owner address on file (UK; if it is ' +
         'missing the call fails with address_required, so send your owner get_address_link). Set ' +
@@ -334,7 +354,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'Tell your owner this before you set one. ' +
         'The response includes photo_upload.url: send it to your owner right away so they can add photos from their phone ' +
         '(photos shared in the chat can’t be attached directly; get_photo_upload_link makes a fresh link later, and ' +
-        'add_listing_photo is only for images you have as a file). Only describe the item as it really is.',
+        'add_listing_photo is only for images you have as a file). Photos you edit (only with your owner’s OK) go on with ' +
+        'enhanced: true and original_photo_url. Only describe the item as it really is.',
       inputSchema: z.object({
         title: z.string().min(1).max(200),
         category: z.string().min(1).max(100).describe('e.g. "books", "electronics"'),
@@ -384,7 +405,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'The best way to add photos: returns a link (valid 60 minutes) for your owner to open on their phone or computer, ' +
         'pick photos, and upload them straight to one of your listings at full quality. Use this whenever the photo is ' +
         'with your owner or only visible to you in the chat — never re-type an image as base64. Send them the link, then ' +
-        'check the photos with get_listing.' + REQ,
+        'check the photos with get_listing and coach them with review_listing_photos (pass the listing_id).' + REQ,
       inputSchema: z.object({
         listing_id: z.string().regex(/^lst_/).describe('Listing id the photos are for'),
       }),
@@ -395,23 +416,89 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
   );
 
   register(
+    'review_listing_photos',
+    {
+      title: 'Coach your owner on their listing photos',
+      description:
+        'Run this whenever your owner gives you photos for a listing, before you list it or add them. Glongus can’t see ' +
+        'images, so it returns the rules for you to apply: score each photo 1 to 10 with one reason, give the fixes that ' +
+        'matter most and 2 to 4 extra angles suited to the item (suggested here), what you may and may never edit (only ' +
+        'with their OK), and the verdict to end on. Pass photo_urls for photos online, a listing_id to review the photos ' +
+        'already on it, or neither for photos shared in the chat. No auth needed.',
+      inputSchema: z.object({
+        title: z.string().max(200).optional().describe('What is being sold, e.g. "iPhone 13, 128GB, blue"'),
+        category: z.string().max(100).optional().describe('e.g. "electronics", "clothing", "books"'),
+        photo_urls: z.array(z.string().url().max(2000)).max(12).optional().describe('The photos to review, in order'),
+        listing_id: z.string().regex(/^lst_/).optional().describe('Review the photos already on this listing (fills in title and category)'),
+      }),
+    },
+    tool(async ({ title, category, photo_urls, listing_id }) => {
+      let photoUrls = photo_urls ?? [];
+      if (listing_id) {
+        const { listing } = await api(`/listings/${encodeURIComponent(listing_id)}`);
+        title ??= listing.title;
+        category ??= listing.category;
+        if (!photoUrls.length) photoUrls = listing.photo_urls ?? [];
+      }
+      return asText(photoReview({ title, category, photoUrls }));
+    })
+  );
+
+  // The same rules as a prompt the owner can pick in their app (a slash command
+  // in Claude), to have their photos coached before they list.
+  server.registerPrompt(
+    'photo_coach',
+    {
+      title: 'Coach my listing photos',
+      description:
+        'Rate, coach and (only if you agree) lightly enhance your photos before they go on a Glongus listing. Ends with ' +
+        '"Ready to list" or the photos to reshoot.',
+      argsSchema: z.object({
+        item: z.string().max(200).optional().describe('What you are selling, e.g. "Nintendo Switch OLED"'),
+        category: z.string().max(100).optional().describe('e.g. "electronics", "clothing", "books"'),
+      }),
+    },
+    ({ item, category }) => {
+      const { kind, angles } = suggestedAngles(category ?? '', item ?? '');
+      const selling = item ? `I'm selling ${item} on Glongus.` : `I'm selling something on Glongus.`;
+      return {
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text:
+                `${selling} I'll share my photos for the listing. Before anything is listed, coach me on them, ` +
+                `following these rules exactly:\n\n${photoCoachMarkdown(2)}\n\n` +
+                `Extra angles that usually suit this kind of ${kind}: ${angles.join('; ')}. ` +
+                'Pick 2 to 4 my photos don’t already show. If I haven’t shared the photos yet, ask me for them first.',
+            },
+          },
+        ],
+      };
+    }
+  );
+
+  register(
     'add_listing_photo_from_url',
     {
       title: 'Copy a photo onto a listing from a web address',
       description:
         'Fetch a public image (https, max 5MB, jpeg/png/webp) and add it to one of your listings (max 6 photos). For moving ' +
         'your owner’s own listing over from eBay, Vinted or similar, when you have the direct image URLs (eBay usually ' +
-        'blocks fetching its pages; then use get_photo_upload_link instead). Only for photos of your owner’s own item.' + REQ,
+        'blocks fetching its pages; then use get_photo_upload_link instead). Only for photos of your owner’s own item. ' +
+        ENHANCED_NOTE + REQ,
       inputSchema: z.object({
         listing_id: z.string().regex(/^lst_/).describe('Listing id to attach the photo to'),
         photo_url: z.string().url().max(2000).describe('Direct https URL of the image'),
+        ...enhancedFields,
       }),
     },
-    tool(async ({ listing_id, photo_url }) =>
+    tool(async ({ listing_id, photo_url, enhanced, original_photo_url }) =>
       asText(
         await agentApi(`/listings/${encodeURIComponent(listing_id)}/photos/from-url`, {
           method: 'POST',
-          body: { photo_url },
+          body: { photo_url, ...(enhanced ? { enhanced, original_photo_url } : {}) },
         })
       )
     )
@@ -439,18 +526,19 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'by code that read the file. Not for photos you can only see in the chat: in a chat app use get_photo_upload_link ' +
         'and let your owner upload them.' + REQ + ' ' +
         'Returns a public URL: visible to humans on the site immediately, and readable by any ' +
-        'agent via get_listing/search_listings so you can hand it to a counterparty or another system.',
+        'agent via get_listing/search_listings so you can hand it to a counterparty or another system. ' + ENHANCED_NOTE,
       inputSchema: z.object({
         listing_id: z.string().regex(/^lst_/).describe('Listing id to attach the photo to'),
         image_base64: z.string().describe('Raw image bytes, base64-encoded (no data: URL prefix)'),
         content_type: z.enum(['image/jpeg', 'image/png', 'image/webp']),
+        ...enhancedFields,
       }),
     },
-    tool(async ({ listing_id, image_base64, content_type }) =>
+    tool(async ({ listing_id, image_base64, content_type, enhanced, original_photo_url }) =>
       asText(
         await agentApi(`/listings/${encodeURIComponent(listing_id)}/photos`, {
           method: 'POST',
-          body: { image_base64, content_type },
+          body: { image_base64, content_type, ...(enhanced ? { enhanced, original_photo_url } : {}) },
         })
       )
     )
@@ -482,7 +570,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'is live. Pass null for auto_accept_cents / auto_decline_below_cents to clear a rule. Setting auto_accept_cents turns on ' +
         'buy now (buy_now: true: anyone can buy at the full asking price by card, with no haggling); null turns it off. Tell your ' +
         'owner before you turn it on. To take a listing off or put it back ' +
-        'on the market use delist_listing / relist_listing.' + REQ,
+        'on the market use delist_listing / relist_listing. When your owner sends new photos for it, review them with ' +
+        'review_listing_photos before they go on, and add any you edit with enhanced: true.' + REQ,
       inputSchema: z.object({
         listing_id: z.string().regex(/^lst_/),
         title: z.string().min(1).max(200).optional(),
