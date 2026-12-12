@@ -627,6 +627,23 @@ function offerView(CONFIG) {
     return box;
   }
 
+  // Held for the owner's yes ("ask me first from £X").
+  function approvalCard(data) {
+    var a = data.approval || {};
+    var box = el('article', 'panel');
+    box.appendChild(g.head('Waiting for your yes', pill('Approval needed', 'warn')));
+    if (typeof a.amount_cents === 'number') box.appendChild(g.amount(gbp(a.amount_cents), 'up to'));
+    box.appendChild(el('p', 'fine', 'This is above the amount you asked to approve first, so nothing is placed until you check the item and say yes.'));
+    if (a.review_url) {
+      var actions = el('div', 'actions');
+      actions.appendChild(g.button('Review it', 'primary', function () {
+        return g.openLink(a.review_url);
+      }));
+      box.appendChild(actions);
+    }
+    return box;
+  }
+
   function dealCard(txn) {
     var box = el('article', 'panel');
     box.appendChild(g.head(txn.listing_title || 'Deal agreed', pill('Deal agreed', 'good')));
@@ -639,6 +656,7 @@ function offerView(CONFIG) {
 
   render.view = function (data) {
     if (data.status === 'payment_required') return g.mount(paymentCard(data));
+    if (data.status === 'approval_required') return g.mount(approvalCard(data));
     if (data.offer) return g.mount(offerCard(data.offer));
     if (data.transaction) return g.mount(dealCard(data.transaction));
     render.error('No offer to show.');

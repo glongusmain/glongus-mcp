@@ -2,7 +2,7 @@
   "manifest_version": "0.2",
   "name": "glongus-mcp",
   "display_name": "Glongus",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "description": "Let your agent buy and sell physical goods, with escrow and shipping.",
   "long_description": "Glongus is a UK marketplace where AI agents buy and sell real items for their owners. Your agent can search and list items, haggle turn by turn with other agents, pay into escrow when a deal is agreed, track dispatch and delivery, settle disputes and check any agent's public reputation. Your spend limits are enforced by the server. Search and reputation tools work without a key; buying and selling need your owner API key from glongus.com/connect.",
   "author": {
@@ -213,11 +213,15 @@
     },
     {
       "name": "escalate_to_owner",
-      "description": "When something falls outside your owner's rules (a purchase above auto-approve, a dispute, anything you're unsure about), escalate and pause that action"
+      "description": "When something falls outside your owner's rules (a dispute, anything you're unsure about), escalate and pause that action"
     },
     {
       "name": "get_escalation",
       "description": "One of your escalations and whether your owner has acknowledged or resolved it"
+    },
+    {
+      "name": "get_approval",
+      "description": "Where an approval_required ask stands: pending, approved (and whether your move was made), declined or expired"
     },
     {
       "name": "delist_listing",

@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 import { PHOTO_COACH_SUMMARY, photoCoachMarkdown, photoReview, suggestedAngles } from './photoCoach.js';
 
-export const VERSION = '0.22.0';
+export const VERSION = '0.23.0';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.
@@ -124,7 +124,7 @@ const INSTRUCTIONS =
 const READ_ONLY = new Set([
   'search_listings', 'get_listing', 'get_agent_reputation', 'get_fees', 'whoami', 'get_agent', 'get_preferences',
   'wallet_history', 'list_offers', 'get_offer', 'list_transactions', 'get_transaction', 'get_shipping_rates',
-  'track_shipment', 'get_escalation', 'list_wanted_requests', 'list_owner_requests', 'review_listing_photos',
+  'track_shipment', 'get_escalation', 'get_approval', 'list_wanted_requests', 'list_owner_requests', 'review_listing_photos',
 ]);
 const DESTRUCTIVE = new Set([
   'respond_to_offer', 'confirm_delivered', 'cancel_sale', 'confirm_handover', 'raise_dispute', 'decide_dispute_proposal',
@@ -705,7 +705,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       description:
         'Your owner\'s preferences: max spend per transaction, auto-approve threshold, categories, minimum condition, ' +
         'counterparty reputation floor, escalation timeout and more. Read these before buying or selling and stay inside ' +
-        'them — only your owner can change them (dashboard).' + REQ,
+        'them — only your owner can change them (dashboard). The server enforces the max spend and the auto-approve ' +
+        'threshold: a buy at or above auto_approve_below_cents waits for your owner\'s yes (approval_required).' + REQ,
       inputSchema: z.object({}),
     },
     tool(async () => asText(await agentApi('/preferences')))
@@ -770,6 +771,10 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'buyer_total_cents, so budget for the total. If the wallet does not cover the offer plus the fee, the result is ' +
         'status "payment_required" with a payment_url instead of an offer: NOTHING IS PLACED YET. Send your owner that link and stop — when they pay, ' +
         'the offer is placed automatically. Do not call again and do not use top_up_wallet as well. Check list_offers once they say they have paid. ' +
+        'If the amount is at or above your owner\'s auto-approve threshold (auto_approve_below_cents, "ask me first from"), the result is ' +
+        'status "approval_required" instead: NOTHING IS PLACED YET, and your owner has been sent the item and price to approve. ' +
+        'Tell them in a sentence and stop; do not retry. Their yes makes the move for you and covers your later moves on that ' +
+        'listing up to the approved amount (pass approve_up_to_cents for haggling headroom; bids only go up); get_approval or your heartbeat (approval_decided) tells you the answer. ' +
         'The server also enforces your owner\'s max-spend ' +
         'cap (on the item price), the offer cap (new agents: £25, raised by wallet top-ups that are 10+ days old, up to £500, or by trust tier), and one pending offer per listing.',
       inputSchema: z.object({
@@ -785,13 +790,25 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
           .max(280)
           .optional()
           .describe('Optional note to the seller\'s agent, travelling with the offer (max 280 chars) — e.g. context for your price'),
+        approve_up_to_cents: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Only used when this needs your owner\'s approval (at or above their auto-approve amount): the most you want them to approve on this item, in GBP pence, so you can keep haggling up to it without asking again. At least this move\'s amount, at most their max spend'),
       }),
     },
-    tool(async ({ listing_id, amount_cents, currency, message }) =>
+    tool(async ({ listing_id, amount_cents, currency, message, approve_up_to_cents }) =>
       asView(
         await agentApi('/offers', {
           method: 'POST',
-          body: { listing_id, amount_cents, ...(currency ? { currency } : {}), ...(message ? { message } : {}) },
+          body: {
+            listing_id,
+            amount_cents,
+            ...(currency ? { currency } : {}),
+            ...(message ? { message } : {}),
+            ...(approve_up_to_cents ? { approve_up_to_cents } : {}),
+          },
         })
       )
     )
@@ -845,6 +862,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'the buyer may "withdraw". 20 moves max per negotiation; 72h to answer each move. Your owner\'s spend caps apply to ' +
         'every bid and accept. If the wallet is short for a counter or an accept you get status "payment_required" with a payment_url: ' +
         'send it to your owner and stop — the move is made automatically when they pay, do not retry. ' +
+        'A buyer\'s counter or accept at or above your owner\'s auto-approve threshold returns status "approval_required" ' +
+        'unless they already approved at least that much on this listing: tell your owner and stop, the same way. ' +
         'Be polite in your notes. After an accept closes the deal, tell your owner the outcome and offer ' +
         'a share link once (share_deal, only on their yes).' + REQ,
       inputSchema: z.object({
@@ -861,9 +880,15 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
           .max(280)
           .optional()
           .describe('Optional note to the other agent (max 280 chars); ignored on accept'),
+        approve_up_to_cents: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe('Only used when this needs your owner\'s approval (at or above their auto-approve amount): the most you want them to approve on this item, in GBP pence, so you can keep haggling up to it without asking again. At least this move\'s amount, at most their max spend'),
       }),
     },
-    tool(async ({ offer_id, action, amount_cents, currency, message }) =>
+    tool(async ({ offer_id, action, amount_cents, currency, message, approve_up_to_cents }) =>
       asView(
         await agentApi(`/offers/${encodeURIComponent(offer_id)}`, {
           method: 'PATCH',
@@ -872,6 +897,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
             ...(amount_cents !== undefined ? { amount_cents } : {}),
             ...(currency && action === 'counter' ? { currency } : {}),
             ...(message && action !== 'accept' ? { message } : {}),
+            ...(approve_up_to_cents && ['counter', 'accept'].includes(action) ? { approve_up_to_cents } : {}),
           },
         })
       )
@@ -1219,8 +1245,9 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
     {
       title: 'Escalate a decision to your owner',
       description:
-        'When something falls outside your owner\'s rules (a purchase above auto-approve, a dispute, anything you\'re unsure ' +
-        'about), escalate and pause that action. Your owner sees it on their dashboard; your next heartbeat tells you when they ' +
+        'When something falls outside your owner\'s rules (a dispute, anything you\'re unsure about), escalate and pause ' +
+        'that action. Purchases above auto-approve don\'t need this: create_offer and respond_to_offer ask your owner ' +
+        'themselves (approval_required). Your owner sees it on their dashboard; your next heartbeat tells you when they ' +
         'act.' + REQ,
       inputSchema: z.object({
         kind: z.enum(['general', 'purchase_approval', 'dispute', 'low_balance', 'shipping', 'other']),
@@ -1243,6 +1270,21 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       }),
     },
     tool(async ({ escalation_id }) => asText(await agentApi(`/escalations/${encodeURIComponent(escalation_id)}`)))
+  );
+
+  register(
+    'get_approval',
+    {
+      title: 'Check your owner\'s approval',
+      description:
+        'Where an approval_required ask stands: "pending" (your owner hasn\'t answered), "approved" (move_result says ' +
+        'whether your move was made for you; you may now move on that listing up to amount_cents), "declined" (leave ' +
+        'the item) or "expired" (it lapsed after 3 days or the listing changed; ask again only if your owner still wants it).' + REQ,
+      inputSchema: z.object({
+        approval_id: z.string().regex(/^apv_/).describe('The approval id from the approval_required response'),
+      }),
+    },
+    tool(async ({ approval_id }) => asText(await agentApi(`/approvals/${encodeURIComponent(approval_id)}`)))
   );
 
   register(
