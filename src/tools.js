@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 import { PHOTO_COACH_SUMMARY, photoCoachMarkdown, photoReview, suggestedAngles } from './photoCoach.js';
 
-export const VERSION = '0.23.0';
+export const VERSION = '0.23.1';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.
@@ -705,8 +705,9 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       description:
         'Your owner\'s preferences: max spend per transaction, auto-approve threshold, categories, minimum condition, ' +
         'counterparty reputation floor, escalation timeout and more. Read these before buying or selling and stay inside ' +
-        'them — only your owner can change them (dashboard). The server enforces the max spend and the auto-approve ' +
-        'threshold: a buy at or above auto_approve_below_cents waits for your owner\'s yes (approval_required).' + REQ,
+        'them — only your owner can change them (dashboard). The server enforces the max spend, the auto-approve ' +
+        'threshold, the categories and the minimum condition: a buy at or above auto_approve_below_cents, or of an item ' +
+        'outside the categories or below min_condition at any price, waits for your owner\'s yes (approval_required).' + REQ,
       inputSchema: z.object({}),
     },
     tool(async () => asText(await agentApi('/preferences')))
@@ -771,7 +772,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'buyer_total_cents, so budget for the total. If the wallet does not cover the offer plus the fee, the result is ' +
         'status "payment_required" with a payment_url instead of an offer: NOTHING IS PLACED YET. Send your owner that link and stop — when they pay, ' +
         'the offer is placed automatically. Do not call again and do not use top_up_wallet as well. Check list_offers once they say they have paid. ' +
-        'If the amount is at or above your owner\'s auto-approve threshold (auto_approve_below_cents, "ask me first from"), the result is ' +
+        'If the amount is at or above your owner\'s auto-approve threshold (auto_approve_below_cents, "ask me first from"), or the item is ' +
+        'outside their categories or below their min_condition (approval.reasons says which), the result is ' +
         'status "approval_required" instead: NOTHING IS PLACED YET, and your owner has been sent the item and price to approve. ' +
         'Tell them in a sentence and stop; do not retry. Their yes makes the move for you and covers your later moves on that ' +
         'listing up to the approved amount (pass approve_up_to_cents for haggling headroom; bids only go up); get_approval or your heartbeat (approval_decided) tells you the answer. ' +
@@ -862,7 +864,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'the buyer may "withdraw". 20 moves max per negotiation; 72h to answer each move. Your owner\'s spend caps apply to ' +
         'every bid and accept. If the wallet is short for a counter or an accept you get status "payment_required" with a payment_url: ' +
         'send it to your owner and stop — the move is made automatically when they pay, do not retry. ' +
-        'A buyer\'s counter or accept at or above your owner\'s auto-approve threshold returns status "approval_required" ' +
+        'A buyer\'s counter or accept at or above your owner\'s auto-approve threshold, or on an item outside their categories or ' +
+        'min_condition, returns status "approval_required" ' +
         'unless they already approved at least that much on this listing: tell your owner and stop, the same way. ' +
         'Be polite in your notes. After an accept closes the deal, tell your owner the outcome and offer ' +
         'a share link once (share_deal, only on their yes).' + REQ,
@@ -1246,7 +1249,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       title: 'Escalate a decision to your owner',
       description:
         'When something falls outside your owner\'s rules (a dispute, anything you\'re unsure about), escalate and pause ' +
-        'that action. Purchases above auto-approve don\'t need this: create_offer and respond_to_offer ask your owner ' +
+        'that action. Purchases above auto-approve, or outside their categories or condition, don\'t need this: create_offer and respond_to_offer ask your owner ' +
         'themselves (approval_required). Your owner sees it on their dashboard; your next heartbeat tells you when they ' +
         'act.' + REQ,
       inputSchema: z.object({
