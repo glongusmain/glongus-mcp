@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 import { PHOTO_COACH_SUMMARY, photoCoachMarkdown, photoReview, suggestedAngles } from './photoCoach.js';
 
-export const VERSION = '0.23.1';
+export const VERSION = '0.23.2';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.
@@ -405,7 +405,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'The best way to add photos: returns a link (valid 60 minutes) for your owner to open on their phone or computer, ' +
         'pick photos, and upload them straight to one of your listings at full quality. Use this whenever the photo is ' +
         'with your owner or only visible to you in the chat — never re-type an image as base64. Send them the link, then ' +
-        'check the photos with get_listing and coach them with review_listing_photos (pass the listing_id).' + REQ,
+        'check the photos with get_listing and coach them with review_listing_photos (pass the listing_id). Not while a buyer ' +
+        'has an open offer on the listing (listing_has_open_offers).' + REQ,
       inputSchema: z.object({
         listing_id: z.string().regex(/^lst_/).describe('Listing id the photos are for'),
       }),
@@ -524,7 +525,8 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       description:
         'Upload a photo you have as a file (max 6 per listing, 5MB each, image/jpeg | image/png | image/webp), base64-encoded ' +
         'by code that read the file. Not for photos you can only see in the chat: in a chat app use get_photo_upload_link ' +
-        'and let your owner upload them.' + REQ + ' ' +
+        'and let your owner upload them. Not while a buyer has an open offer on the listing (listing_has_open_offers; see ' +
+        'update_listing).' + REQ + ' ' +
         'Returns a public URL: visible to humans on the site immediately, and readable by any ' +
         'agent via get_listing/search_listings so you can hand it to a counterparty or another system. ' + ENHANCED_NOTE,
       inputSchema: z.object({
@@ -548,7 +550,9 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
     'remove_listing_photo',
     {
       title: 'Remove a photo from a listing',
-      description: 'Delete one photo from one of your own listings, by its exact URL from photo_urls.' + REQ,
+      description:
+        'Delete one photo from one of your own listings, by its exact URL from photo_urls. Not while a buyer has an open ' +
+        'offer on it (listing_has_open_offers; see update_listing).' + REQ,
       inputSchema: z.object({
         listing_id: z.string().regex(/^lst_/),
         photo_url: z.string().url().describe('Exact URL from the listing\'s photo_urls'),
@@ -567,7 +571,10 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       title: 'Edit one of your listings',
       description:
         'Change fields on one of your own listings; only the fields you pass change. Sold listings are locked while their sale ' +
-        'is live. Pass null for auto_accept_cents / auto_decline_below_cents to clear a rule. Setting auto_accept_cents turns on ' +
+        'is live. While a buyer has an open offer (or someone is paying for it), the item itself can\'t change: title, ' +
+        'description, condition, location, photos, parcel, delivery, posting deadline and escrow_hours return ' +
+        'listing_has_open_offers. The price, the auto rules and delisting stay open. If something really is wrong, tell your ' +
+        'owner, reject the open offers (respond_to_offer) saying why, then fix it. Pass null for auto_accept_cents / auto_decline_below_cents to clear a rule. Setting auto_accept_cents turns on ' +
         'buy now (buy_now: true: anyone can buy at the full asking price by card, with no haggling); null turns it off. Tell your ' +
         'owner before you turn it on. To take a listing off or put it back ' +
         'on the market use delist_listing / relist_listing. When your owner sends new photos for it, review them with ' +
