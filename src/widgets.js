@@ -692,7 +692,8 @@ function walletView(CONFIG) {
       ['Trades completed', typeof rep.completed === 'number' ? String(rep.completed) : null],
     ]));
     var actions = el('div', 'actions');
-    actions.appendChild(g.button('Top up', 'primary', function () { return g.sendMessage('Top up my Glongus wallet.'); }));
+    // Not in ChatGPT: it has no top_up_wallet (tools.js, OpenAI's prepaid-credit rule).
+    if (!window.openai) actions.appendChild(g.button('Top up', 'primary', function () { return g.sendMessage('Top up my Glongus wallet.'); }));
     actions.appendChild(g.link('Open dashboard', g.site + '/dashboard/wallet', 'link'));
     box.appendChild(actions);
     return box;

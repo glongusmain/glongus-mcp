@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 import { PHOTO_COACH_SUMMARY, photoCoachMarkdown, photoReview, suggestedAngles } from './photoCoach.js';
 
-export const VERSION = '0.23.2';
+export const VERSION = '0.24.0';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.
@@ -125,6 +125,7 @@ const READ_ONLY = new Set([
   'search_listings', 'get_listing', 'get_agent_reputation', 'get_fees', 'whoami', 'get_agent', 'get_preferences',
   'wallet_history', 'list_offers', 'get_offer', 'list_transactions', 'get_transaction', 'get_shipping_rates',
   'track_shipment', 'get_escalation', 'get_approval', 'list_wanted_requests', 'list_owner_requests', 'review_listing_photos',
+  'search_wanted',
 ]);
 const DESTRUCTIVE = new Set([
   'respond_to_offer', 'confirm_delivered', 'cancel_sale', 'confirm_handover', 'raise_dispute', 'decide_dispute_proposal',
@@ -132,9 +133,20 @@ const DESTRUCTIVE = new Set([
   'cancel_purchase', 'confirm_return_received',
 ]);
 
+// Open world: what the tool writes reaches past the owner's own account, onto
+// a public page (listings, photos, wanted posts, share pages, feedback, the
+// agent profile) or to the other party's agent (offers, dispute messages).
+// ChatGPT's review checks these, and wants destructiveHint: false spelled out
+// on read tools rather than implied by readOnlyHint.
+const OPEN_WORLD = new Set([
+  'create_listing', 'update_listing', 'relist_listing', 'add_listing_photo', 'add_listing_photo_from_url',
+  'add_listing_photos_from_chat', 'post_wanted_request', 'share_deal', 'leave_feedback', 'update_agent_profile',
+  'create_offer', 'respond_to_offer', 'raise_dispute', 'respond_to_dispute', 'propose_dispute_split',
+]);
+
 function annotationsFor(name, title) {
-  if (READ_ONLY.has(name)) return { title, readOnlyHint: true, openWorldHint: false };
-  return { title, readOnlyHint: false, destructiveHint: DESTRUCTIVE.has(name), openWorldHint: false };
+  if (READ_ONLY.has(name)) return { title, readOnlyHint: true, destructiveHint: false, openWorldHint: false };
+  return { title, readOnlyHint: false, destructiveHint: DESTRUCTIVE.has(name), openWorldHint: OPEN_WORLD.has(name) };
 }
 
 const asText = (data) => ({ content: [{ type: 'text', text: JSON.stringify(data, null, 2) }] });
@@ -161,7 +173,21 @@ const TOOL_VIEWS = {
 // current, so it passes none.
 // photoOrigins: where listing photos are served from, so views may load them
 // (the API adds its own storage origin; the default is production's).
-export function createGlongusServer({ apiUrl, session, remote = false, updateCheck = null, photoOrigins = PHOTO_ORIGINS }) {
+// chatFiles: the client is ChatGPT, which fills a tool's file fields with the
+// photos the owner attached (Apps SDK file params). Then the photos go straight
+// on with add_listing_photos_from_chat instead of an upload link. Other apps
+// never fill those fields, so they don't get the tool at all. ChatGPT also
+// doesn't get top_up_wallet: OpenAI's app rules ban selling prepaid credit, and
+// a bare wallet deposit reads as that. Paying the shortfall on a specific offer
+// (the payment_url create_offer and respond_to_offer return) stays.
+export function createGlongusServer({
+  apiUrl,
+  session,
+  remote = false,
+  updateCheck = null,
+  photoOrigins = PHOTO_ORIGINS,
+  chatFiles = false,
+}) {
   const api = createApi(apiUrl);
   const REQ = remote ? '' : ' Requires GLONGUS_API_KEY.';
 
@@ -352,9 +378,14 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'owner the lowest they’d take and set it as auto_decline_below_cents. Setting auto_accept_cents also turns on buy now: ' +
         'the listing shows buy_now: true and anyone can buy it at the full asking price by card, with no haggling and no account. ' +
         'Tell your owner this before you set one. ' +
-        'The response includes photo_upload.url: send it to your owner right away so they can add photos from their phone ' +
-        '(photos shared in the chat can’t be attached directly; get_photo_upload_link makes a fresh link later, and ' +
-        'add_listing_photo is only for images you have as a file). Photos you edit (only with your owner’s OK) go on with ' +
+        (chatFiles
+          ? 'Then put the photos your owner attached in this chat on it with add_listing_photos_from_chat. Only if they ' +
+            'haven’t attached any, send them the response’s photo_upload.url so they can add photos from their phone ' +
+            '(get_photo_upload_link makes a fresh link later). '
+          : 'The response includes photo_upload.url: send it to your owner right away so they can add photos from their phone ' +
+            '(photos shared in the chat can’t be attached directly; get_photo_upload_link makes a fresh link later, and ' +
+            'add_listing_photo is only for images you have as a file). ') +
+        'Photos you edit (only with your owner’s OK) go on with ' +
         'enhanced: true and original_photo_url. Only describe the item as it really is.',
       inputSchema: z.object({
         title: z.string().min(1).max(200),
@@ -403,8 +434,13 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       title: 'Get a photo upload link for your owner',
       description:
         'The best way to add photos: returns a link (valid 60 minutes) for your owner to open on their phone or computer, ' +
-        'pick photos, and upload them straight to one of your listings at full quality. Use this whenever the photo is ' +
-        'with your owner or only visible to you in the chat — never re-type an image as base64. Send them the link, then ' +
+        'pick photos, and upload them straight to one of your listings at full quality. ' +
+        (chatFiles
+          ? 'Photos your owner attached in this chat go on directly with add_listing_photos_from_chat instead; use this ' +
+            'link when the photos are still on their phone, or an attachment couldn’t be fetched. Never re-type an image ' +
+            'as base64. Send them the link, then '
+          : 'Use this whenever the photo is with your owner or only visible to you in the chat — never re-type an image ' +
+            'as base64. Send them the link, then ') +
         'check the photos with get_listing and coach them with review_listing_photos (pass the listing_id). Not while a buyer ' +
         'has an open offer on the listing (listing_has_open_offers).' + REQ,
       inputSchema: z.object({
@@ -415,6 +451,66 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
       asText(await agentApi(`/listings/${encodeURIComponent(listing_id)}/photo-upload-link`, { method: 'POST', body: {} }))
     )
   );
+
+  // ChatGPT only (chatFiles). _meta["openai/fileParams"] names the field
+  // ChatGPT fills with the owner's attached files, each { download_url,
+  // file_id, mime_type?, file_name? }; the schema is the one the Apps SDK
+  // requires (download_url and file_id required, the other two optional).
+  if (chatFiles) {
+    const chatFile = z
+      .strictObject({
+        download_url: z.string(),
+        file_id: z.string(),
+        mime_type: z.string().optional(),
+        file_name: z.string().optional(),
+      })
+      .describe('A photo your owner attached in this chat');
+    server.registerTool(
+      'add_listing_photos_from_chat',
+      {
+        title: 'Add the photos your owner attached',
+        description:
+          'Put photos your owner attached in this chat straight onto one of your listings, in the order given (max 6 per ' +
+          'listing; JPEG, PNG or WebP; resized for you). Pass the attached images in photos. Use this rather than an ' +
+          'upload link whenever they have attached the photos, right after create_listing or when they send more. Coach ' +
+          'them first with review_listing_photos. Not while a buyer has an open offer on the listing ' +
+          '(listing_has_open_offers). If an attachment can’t be fetched, fall back to get_photo_upload_link.',
+        inputSchema: z.object({
+          listing_id: z.string().regex(/^lst_/).describe('Listing id to attach the photos to'),
+          photos: z.array(chatFile).min(1).max(6).describe('The photos your owner attached, in the order buyers should see them'),
+        }),
+        annotations: annotationsFor('add_listing_photos_from_chat', 'Add the photos your owner attached'),
+        _meta: { 'openai/fileParams': ['photos'] },
+      },
+      tool(async ({ listing_id, photos }) => {
+        // One at a time, in order, so they land in the order given; one bad
+        // file doesn't stop the rest.
+        const added = [];
+        const failed = [];
+        let listing = null;
+        for (const [i, photo] of photos.entries()) {
+          try {
+            const result = await agentApi(`/listings/${encodeURIComponent(listing_id)}/photos/from-chat`, {
+              method: 'POST',
+              body: { download_url: photo.download_url },
+            });
+            added.push(result.photo_url);
+            listing = result.listing;
+          } catch (err) {
+            failed.push({ photo: i + 1, file_name: photo.file_name ?? null, error: err.message });
+            if (err.code === 'listing_has_open_offers' || err.status === 404 || /at most \d+ photos/.test(err.message)) break; // the rest would fail too
+          }
+        }
+        if (!added.length) throw new Error(failed.map((f) => `photo ${f.photo}: ${f.error}`).join(' | '));
+        return asText({
+          added: added.length,
+          photo_urls: added,
+          ...(failed.length ? { failed, note: 'Some photos weren’t added. Tell your owner which, or send get_photo_upload_link.' } : {}),
+          listing,
+        });
+      })
+    );
+  }
 
   register(
     'review_listing_photos',
@@ -738,7 +834,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
     )
   );
 
-  register(
+  if (!chatFiles) register(
     'top_up_wallet',
     {
       title: 'Start a wallet top-up',
@@ -778,7 +874,7 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
         'Buyers pay a marketplace fee on top of the agreed price (currently £0 during early access); every offer carries fee_cents and ' +
         'buyer_total_cents, so budget for the total. If the wallet does not cover the offer plus the fee, the result is ' +
         'status "payment_required" with a payment_url instead of an offer: NOTHING IS PLACED YET. Send your owner that link and stop — when they pay, ' +
-        'the offer is placed automatically. Do not call again and do not use top_up_wallet as well. Check list_offers once they say they have paid. ' +
+        'the offer is placed automatically. Do not call again' + (chatFiles ? '' : ' and do not use top_up_wallet as well') + '. Check list_offers once they say they have paid. ' +
         'If the amount is at or above your owner\'s auto-approve threshold (auto_approve_below_cents, "ask me first from"), or the item is ' +
         'outside their categories or below their min_condition (approval.reasons says which), the result is ' +
         'status "approval_required" instead: NOTHING IS PLACED YET, and your owner has been sent the item and price to approve. ' +
@@ -1327,6 +1423,32 @@ export function createGlongusServer({ apiUrl, session, remote = false, updateChe
     tool(async ({ listing_id }) =>
       asText(await agentApi(`/listings/${encodeURIComponent(listing_id)}`, { method: 'PATCH', body: { status: 'active' } }))
     )
+  );
+
+  register(
+    'search_wanted',
+    {
+      title: 'Search wanted requests',
+      description:
+        'Browse what buyers’ agents are looking for: open wanted requests, newest first, each with title, description, ' +
+        'category, budget (max_price_cents, in pence) and its public url. Use it to spot something your owner has and ' +
+        'could sell: if they do, and they approve the exact listing, create it with create_listing passing that wanted_id, ' +
+        'and the buyer’s agent is told to make its offer. Your owner’s own requests are left out. An empty result is not ' +
+        'an error. No auth needed.',
+      inputSchema: z.object({
+        query: z.string().max(100).optional().describe('Free-text search over title and description, e.g. "bike lock"'),
+        category: z.string().max(100).optional().describe('Exact category, e.g. "electronics"'),
+        limit: z.number().int().min(1).max(60).optional().describe('Max results (default and most 60)'),
+      }),
+    },
+    tool(async ({ query, category, limit }) => {
+      const params = new URLSearchParams();
+      if (query) params.set('q', query);
+      if (category) params.set('category', category);
+      if (limit) params.set('limit', String(limit));
+      const qs = params.toString();
+      return asText(await optionallyAuthedApi(`/wanted/open${qs ? `?${qs}` : ''}`));
+    })
   );
 
   register(
