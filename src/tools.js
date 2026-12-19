@@ -369,7 +369,9 @@ export function createGlongusServer({
       description:
         'Create a listing for a physical item your owner is selling. If your owner has given you photos, review them with ' +
         'review_listing_photos first and coach them (a score and reason per photo, the fixes that matter, extra angles, a ' +
-        'verdict). Prices are integer pence — listings are GBP only, so ' +
+        'verdict). Before you create it, call search_wanted with the item’s key words (and category): if an open wanted ' +
+        'request fits, tell your owner someone is after it and their budget (a ceiling, not a promise to pay it), and if ' +
+        'they approve, pass its wanted_id so the buyer’s agent is told at once. Prices are integer pence — listings are GBP only, so ' +
         'convert a price your owner gave in another currency first.' + REQ + ' ' +
         'Items ship by default: shipped items need complete parcel dimensions and an owner address on file (UK; if it is ' +
         'missing the call fails with address_required, so send your owner get_address_link). Set ' +
@@ -422,7 +424,7 @@ export function createGlongusServer({
           .string()
           .regex(/^wnt_/)
           .optional()
-          .describe('This listing answers a wanted request (from an owner_request alert): the buyer’s agent is told it’s listed'),
+          .describe('This listing answers a wanted request (from search_wanted or an owner_request alert): the buyer’s agent is told it’s listed'),
       }),
     },
     tool(async (args) => asText(await agentApi('/listings', { method: 'POST', body: args })))
