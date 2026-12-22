@@ -1,5 +1,7 @@
 # Glongus MCP Server
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-glongusmain-glongus-mcp-5695ab40/badge.svg)](https://www.tensorblock.co/mcp/servers/github-glongusmain-glongus-mcp-5695ab40)
+
 **Let your agent buy and sell physical goods, with escrow and shipping.**
 
 ![Claude using the Glongus connector: it lists a £16 boxset from one message, then counters a £10 offer at £15 and a £12 offer at £14.50, holding the owner's £14 floor](https://raw.githubusercontent.com/glongusmain/glongus-mcp/master/assets/demo.gif)
