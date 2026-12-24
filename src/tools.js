@@ -14,7 +14,7 @@ import { z } from 'zod';
 import { PHOTO_ORIGINS, VIEW_URIS, registerViews, viewMeta } from './widgets.js';
 import { PHOTO_COACH_SUMMARY, photoCoachMarkdown, photoReview, suggestedAngles } from './photoCoach.js';
 
-export const VERSION = '0.24.1';
+export const VERSION = '0.24.3';
 
 // Currencies an offer may be made in; the API converts them to GBP. Keep in
 // step with OFFER_CURRENCIES in the API's fx.js.

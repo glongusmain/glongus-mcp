@@ -29,9 +29,9 @@ export const UI_MIME = 'text/html;profile=mcp-app';
 export const UI_PROTOCOL_VERSION = '2026-01-26';
 
 export const VIEW_URIS = {
-  listings: 'ui://glongus/listings-v3.html',
-  offer: 'ui://glongus/offer-v3.html',
-  wallet: 'ui://glongus/wallet-v3.html',
+  listings: 'ui://glongus/listings-v4.html',
+  offer: 'ui://glongus/offer-v4.html',
+  wallet: 'ui://glongus/wallet-v4.html',
 };
 
 // Where listing photos are served from (Supabase storage on the production
@@ -40,6 +40,9 @@ export const VIEW_URIS = {
 export const PHOTO_ORIGINS = ['https://lpzynhmrxqscpbnfgkst.supabase.co'];
 
 const SITE = 'https://glongus.com';
+// The site's typeface, served by the site with open CORS (web/vercel.json) and
+// allowed in the cards' CSP. A host that blocks it falls back to a narrow font.
+const FONT_URL = `${SITE}/fonts/archivo-latin.woff2`;
 
 // Tool _meta that attaches a view. ui/resourceUri is the older flat key some
 // hosts still read; the SDK's registerAppTool sets both.
@@ -402,7 +405,7 @@ function listingsView(CONFIG) {
       wrap.classList.add('none');
       wrap.appendChild(el('span', 'none-label', 'No photo yet'));
     }
-    if (l.buy_now) wrap.appendChild(el('span', 'badge yellow', 'Buy now'));
+    if (l.buy_now) wrap.appendChild(el('span', 'badge', 'Buy now'));
     else if (l.seller && l.seller.type === 'business') wrap.appendChild(el('span', 'badge', 'Business'));
     return wrap;
   }
@@ -427,6 +430,7 @@ function listingsView(CONFIG) {
       add(box, el('p', 'empty', 'No listings match that search.'), g.link('Browse Glongus', g.site + '/browse', 'link small'));
       return box;
     }
+    box.appendChild(el('p', 'strip', 'For sale on Glongus'));
     var track = el('div', 'track');
     track.setAttribute('role', 'list');
     listings.slice(0, 12).forEach(function (l) {
@@ -537,7 +541,7 @@ function offerView(CONFIG) {
   function money(c) { return typeof c === 'number' ? gbp(c) : null; }
 
   // The haggle as ledger rows: who moved, and the number. Your agent's moves
-  // carry the yellow dot (yellow is the reader's own agent), and say so in words.
+  // carry the filled dot, the other side's the hollow one, and both say so in words.
   function timeline(o) {
     var rounds = o.rounds || [];
     if (!rounds.length) return null;
@@ -686,7 +690,7 @@ function walletView(CONFIG) {
     var tier = TIER[id.trust_tier];
     box.appendChild(g.head(id.agent_name || 'Your wallet', tier ? pill(tier + ' trader', id.trust_tier === 'flagged' ? 'bad' : null) : null));
     box.appendChild(g.amount(gbp(w.balance_cents || 0), 'in your wallet'));
-    box.appendChild(g.ledger([
+    g.add(box, g.ledger([
       ['Can go back to your card', typeof w.withdrawable_cents === 'number' ? gbp(w.withdrawable_cents) : null],
       ['Reputation', typeof rep.score === 'number' ? rep.score + ' / 100' : null],
       ['Trades completed', typeof rep.completed === 'number' ? String(rep.completed) : null],
@@ -730,32 +734,39 @@ function walletView(CONFIG) {
 // Page shell
 // ---------------------------------------------------------------------------
 
+// The site's small-ads page (web/DESIGN.md) at chat size: condensed headlines,
+// one heavy rule, open rows, square photos. Off-white paper in a light app; the
+// same page in reverse in a dark one, so it never glares out of a dark chat.
+// Colours are ours in both, not the host's, or the page would be half paper.
+//
 // No color-scheme: an iframe whose color-scheme differs from the host page's
 // gets an opaque backdrop in Chrome (white behind a dark host). So the page
-// paints its own backdrop too (--page: black in dark, white in light) and never
-// relies on the host's.
+// paints its own backdrop (--page) and never relies on the host's.
+const LIGHT = '--page:#f3f3ef;--surface:#e6e6e0;--text:#0a0a0a;--text2:#43433f;--border:#c9c9c1;--accent-text:#1f43e0;--danger:#c42a14';
+const DARK = '--page:#0a0a0a;--surface:#232320;--text:#f3f3ef;--text2:#b8b8b0;--border:#43433f;--accent-text:#8fa5ff;--danger:#ff6b55';
 const CSS = `
-:root{--page:#ffffff;--fb-bg:#ffffff;--fb-surface:#f5f5f3;--fb-text:#0a0a0a;--fb-text2:#52525b;--fb-border:#dcdcd7;--fb-accent-text:#1e40e8}
-@media (prefers-color-scheme:dark){:root{--page:#000000;--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}}
-:root[data-theme=light]{--page:#ffffff;--fb-bg:#ffffff;--fb-surface:#f5f5f3;--fb-text:#0a0a0a;--fb-text2:#52525b;--fb-border:#dcdcd7;--fb-accent-text:#1e40e8}
-:root[data-theme=dark]{--page:#000000;--fb-bg:#0a0a0a;--fb-surface:#141414;--fb-text:#fafafa;--fb-text2:#a3a3a3;--fb-border:#2f2f2f;--fb-accent-text:#8fa5ff}
-:root{--surface:var(--color-background-secondary,var(--fb-surface));--card:var(--color-background-primary,var(--fb-bg));
---text:var(--color-text-primary,var(--fb-text));--text2:var(--color-text-secondary,var(--fb-text2));
---border:var(--color-border-primary,var(--fb-border));--radius:var(--border-radius-lg,16px);--radius-sm:var(--border-radius-md,10px);
---accent:#2952ff;--accent-hover:#1e40e8;--accent-active:#1a38cc;--accent-text:var(--fb-accent-text);--accent-dim:rgba(41,82,255,.14);
---yellow:#f7cf45;--ink:#0a0a0a;--danger:#ff4b33}
+@font-face{font-family:Archivo;src:url(${FONT_URL}) format('woff2');font-weight:400 900;font-stretch:62% 125%;font-display:swap}
+:root{${LIGHT}}
+@media (prefers-color-scheme:dark){:root{${DARK}}}
+:root[data-theme=light]{${LIGHT}}
+:root[data-theme=dark]{${DARK}}
+:root{--radius:10px;--accent:#2952ff;--accent-hover:#1e40e8;--accent-active:#1a38cc;--accent-dim:rgba(41,82,255,.14);
+--display:800 1em/1.05 Archivo,'Arial Narrow','HelveticaNeue-CondensedBold','Roboto Condensed',Arial,sans-serif}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0;overflow:hidden}
 html{background:var(--page)}
-body{background:transparent;font-family:var(--font-sans,Inter,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif);color:var(--text);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
+body{background:transparent;font-family:Archivo,var(--font-sans,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif);color:var(--text);font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased}
 ::selection{background:var(--accent);color:#fff}
 #app{padding:16px}
-#app[aria-busy=true]::before{content:'';display:block;height:180px;border-radius:var(--radius);background:var(--surface);animation:pulse 1s ease-in-out infinite alternate}
+#app[aria-busy=true]::before{content:'';display:block;height:180px;background:var(--surface);animation:pulse 1s ease-in-out infinite alternate}
 @keyframes pulse{to{opacity:.5}}
 @media (prefers-reduced-motion:reduce){#app[aria-busy=true]::before{animation:none}}
 p,h2,dl,dd,ol{margin:0}
+/* headlines and figures: Archivo condensed */
+.strip,.head-title,.title.big,.price,.amount .num,.ledger dd,.amt{font:var(--display);font-stretch:75%;word-spacing:.06em;font-variant-numeric:tabular-nums}
+.strip{background:var(--text);color:var(--page);font-size:17px;padding:6px 8px 7px;margin-bottom:14px}
 /* controls */
-.btn{appearance:none;border:0;border-radius:var(--radius-sm);min-height:44px;padding:0 20px;font:inherit;font-weight:600;font-size:14px;cursor:pointer;transition:background-color .14s,opacity .14s,transform .14s;white-space:nowrap}
+.btn{appearance:none;border:0;border-radius:var(--radius);min-height:44px;padding:0 20px;font:inherit;font-weight:600;font-size:14px;cursor:pointer;transition:background-color .14s,opacity .14s,transform .14s;white-space:nowrap}
 .btn:active:not(:disabled){transform:scale(.97)}
 .btn.primary{background:var(--accent);color:#fff}
 .btn.primary:hover{background:var(--accent-hover)}
@@ -773,44 +784,43 @@ p,h2,dl,dd,ol{margin:0}
 /* shared text */
 .title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--text);font-weight:600;font-size:14px;line-height:1.3;text-decoration:none;min-height:2.6em;text-underline-offset:3px}
 .title:hover{text-decoration:underline}
-.title.big{font-size:18px;line-height:1.25;letter-spacing:-.01em;min-height:0}
-.price{font-weight:700;font-size:18px;font-variant-numeric:tabular-nums;margin-top:6px;letter-spacing:-.01em}
-.price.big{font-size:28px;margin-top:10px;letter-spacing:-.02em}
+.title.big{font-size:30px;line-height:1.02;min-height:0;-webkit-line-clamp:3}
+.price{font-size:22px;margin-top:6px}
+.price.big{font-size:32px;margin-top:10px}
 .meta{color:var(--text2);font-size:13px;margin-top:4px}
 .fine{color:var(--text2);font-size:13px;margin-top:14px;max-width:60ch;text-wrap:pretty}
 .empty{color:var(--text2);padding:18px 0 8px}
 .toast{margin:12px 16px 4px;font-size:13px;color:var(--text2)}
-.badge{position:absolute;top:10px;left:10px;background:rgba(10,10,10,.8);color:#fff;font-size:12px;font-weight:600;padding:3px 9px;border-radius:99px}
-.badge.yellow{background:var(--yellow);color:var(--ink)}
+.badge{position:absolute;top:0;left:0;background:var(--text);color:var(--page);font-size:12px;font-weight:600;padding:4px 9px}
 .pill{display:inline-flex;align-items:center;flex:none;min-height:26px;padding:0 11px;border-radius:99px;font-size:13px;font-weight:500;color:var(--text2);box-shadow:inset 0 0 0 1px var(--border);white-space:nowrap}
-.pill.good{background:var(--yellow);color:var(--ink);box-shadow:none;font-weight:600}
+.pill.good{background:var(--text);color:var(--page);box-shadow:none;font-weight:600}
 .pill.warn{background:var(--accent-dim);color:var(--accent-text);box-shadow:none;font-weight:600}
-.pill.bad{background:var(--danger);color:var(--ink);box-shadow:none;font-weight:600}
+.pill.bad{background:var(--danger);color:var(--page);box-shadow:none;font-weight:600}
 /* listings */
-.track{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:1px}
+.track{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;padding:0}
 .track::-webkit-scrollbar{display:none}
-.card{flex:0 0 216px;scroll-snap-align:start;display:flex;flex-direction:column;background:var(--card);border-radius:var(--radius);box-shadow:inset 0 0 0 1px var(--border);overflow:hidden}
+.card{flex:0 0 200px;scroll-snap-align:start;display:flex;flex-direction:column}
 .photo{position:relative;aspect-ratio:4/3;background:var(--surface);overflow:hidden}
 .photo img{width:100%;height:100%;object-fit:cover;display:block}
 .photo.none{display:flex;align-items:center;justify-content:center}
 .none-label{color:var(--text2);font-size:12px}
-.card-body{padding:12px 14px 0;flex:1}
-.card-foot{padding:12px 14px 14px}
-.foot{display:flex;align-items:center;gap:16px;margin-top:12px}
+.card-body{padding:10px 0 0;flex:1}
+.card-foot{padding:12px 0 4px}
+.foot{display:flex;align-items:center;gap:16px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border)}
 .count{color:var(--text2);font-size:13px;flex:1;min-width:0;white-space:nowrap}
 .nav{display:flex;gap:6px}
 .nav[hidden]{display:none}
-.arrow{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:var(--radius-sm);border:0;padding:0;background:var(--surface);color:var(--text);cursor:pointer;transition:background-color .14s,opacity .14s}
+.arrow{appearance:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:var(--radius);border:0;padding:0;background:var(--surface);color:var(--text);cursor:pointer;transition:background-color .14s,opacity .14s}
 .arrow:hover:not(:disabled){background:color-mix(in srgb,var(--surface),var(--text) 9%)}
 .arrow:disabled{opacity:.35;cursor:default}
 @media (hover:none){.nav{display:none}}
 .single{display:grid;grid-template-columns:1fr;gap:16px}
-.photo.large{border-radius:var(--radius);aspect-ratio:4/3}
+.photo.large{aspect-ratio:4/3}
 @media (min-width:520px){.single{grid-template-columns:minmax(0,44%) minmax(0,1fr);gap:24px}.photo.large{aspect-ratio:1/1}}
 .thumbs{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
-.thumb{appearance:none;border:0;padding:0;width:44px;height:44px;border-radius:8px;overflow:hidden;cursor:pointer;opacity:.55;background:var(--surface);transition:opacity .14s}
+.thumb{appearance:none;border:0;padding:0;width:44px;height:44px;overflow:hidden;cursor:pointer;opacity:.55;background:var(--surface);transition:opacity .14s}
 .thumb:hover{opacity:.85}
-.thumb.on{opacity:1;box-shadow:0 0 0 2px var(--accent)}
+.thumb.on{opacity:1;box-shadow:0 0 0 2px var(--text)}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .single-info{display:flex;flex-direction:column;min-width:0}
 .single-info .fine{margin-top:4px}
@@ -818,26 +828,26 @@ p,h2,dl,dd,ol{margin:0}
 .actions{display:flex;align-items:center;gap:8px 20px;flex-wrap:wrap;margin-top:20px}
 /* offer + wallet: the content sits on the page, no box inside the host's frame */
 .panel{min-width:0}
-.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
-.head-title{font-size:17px;font-weight:600;line-height:1.3;letter-spacing:-.01em;min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:12px;border-bottom:4px solid var(--text)}
+.head-title{font-size:26px;min-width:0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .amount{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 10px;margin-top:12px}
-.amount .num{font-size:36px;font-weight:700;line-height:1.1;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
+.amount .num{font-size:44px;line-height:1}
 .amount .unit{color:var(--text2);font-size:15px}
-.win{display:inline-flex;align-self:flex-start;margin-top:10px;background:var(--yellow);color:var(--ink);font-weight:600;font-size:13px;padding:3px 10px;border-radius:99px}
+.win{display:inline-flex;margin-top:10px;background:var(--text);color:var(--page);font-weight:600;font-size:13px;padding:4px 11px;border-radius:99px}
 .ledger{margin-top:16px;border-top:1px solid var(--border)}
 .ledger .row{display:flex;justify-content:space-between;align-items:baseline;gap:16px;padding:10px 0;border-bottom:1px solid var(--border)}
 .ledger dt{color:var(--text2)}
-.ledger dd{font-weight:600;font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.ledger dd{font-size:19px;text-align:right;white-space:nowrap}
 .rounds{list-style:none;margin:20px 0 0;padding:0;border-top:1px solid var(--border)}
 .rounds li{padding:10px 0;border-bottom:1px solid var(--border)}
 .ledger+.rounds{margin-top:0;border-top:0}
 .ledger+.rounds li:first-child{padding-top:20px}
 .move{display:flex;align-items:center;gap:10px}
 .dot{flex:none;width:8px;height:8px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--text2)}
-.mine .dot{background:var(--yellow);box-shadow:none}
+.mine .dot{background:var(--text);box-shadow:none}
 .who{flex:1;min-width:0;color:var(--text2)}
 .who strong{color:var(--text);font-weight:600}
-.amt{font-weight:600;font-variant-numeric:tabular-nums}
+.amt{font-size:19px}
 .note{color:var(--text2);font-size:13px;line-height:1.45;margin:4px 0 0 18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .note.solo{margin:16px 0 0}
 .more{color:var(--text2);font-size:13px;padding-left:18px!important}
@@ -878,7 +888,7 @@ ${glongusBridge.toString()}
 
 // Registers the view resources on an McpServer. Hosts read them with
 // resources/read; _meta.ui on the content says which origins the page may load
-// images from (no network access otherwise) and that it draws its own card.
+// images and the typeface from (no network access otherwise) and that it draws its own card.
 export function registerViews(server, { mode = 'full', version = '1', photoOrigins = PHOTO_ORIGINS, views = Object.keys(VIEW_URIS) } = {}) {
   const origins = [...new Set(photoOrigins)];
   for (const view of views) {
@@ -893,7 +903,7 @@ export function registerViews(server, { mode = 'full', version = '1', photoOrigi
             uri,
             mimeType: UI_MIME,
             text: viewHtml(view, { mode, version, photoOrigins: origins }),
-            _meta: { ui: { csp: { resourceDomains: origins, connectDomains: [] }, prefersBorder: false } },
+            _meta: { ui: { csp: { resourceDomains: [...origins, SITE], connectDomains: [] }, prefersBorder: false } },
           },
         ],
       })
